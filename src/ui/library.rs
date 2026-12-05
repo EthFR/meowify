@@ -34,8 +34,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
             gettext(locale, "Saved episodes appear here."),
         ),
     };
-    theme::text(ui, title.as_ref(), theme::bold(28.0), palette.text);
-    ui.add_space(14.0);
+    if page != Page::Podcasts {
+        theme::text(ui, title.as_ref(), theme::bold(28.0), palette.text);
+        ui.add_space(14.0);
+    }
     match page {
         Page::Albums => {
             let card_height = widgets::card_row_height(ui);

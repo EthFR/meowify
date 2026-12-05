@@ -17,7 +17,18 @@ use super::widgets::{self, TrackRow};
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     if app.search.committed.is_empty() && app.search.typed_at.is_none() {
-        recent(app, ui);
+        if app.search.filter == SearchFilter::Audiobooks {
+            theme::subtle(
+                ui,
+                &palette,
+                &gettext(
+                    app.locale,
+                    "Use search above to find an audiobook by title or author.",
+                ),
+            );
+        } else {
+            recent(app, ui);
+        }
         return;
     }
     ui.add_space(4.0);

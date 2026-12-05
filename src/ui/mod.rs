@@ -421,11 +421,15 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                     .show(ui, |ui| {
                         ui.multiply_opacity(opacity);
                         ui.set_min_width(ui.available_width());
+                        if let Some(section) = media_section(&page, app.search.filter) {
+                            media_title(app, ui, section);
+                        }
                         match page {
                             Page::Home => home::show(app, ui),
                             Page::TopSongs => collection::top_songs(app, ui),
                             Page::NewReleases => new_releases::page(app, ui),
                             Page::Search => search::show(app, ui),
+                            Page::SpotifyVideos => spotify_videos(app, ui),
                             Page::LikedSongs => collection::liked(app, ui),
                             Page::Albums | Page::Artists | Page::Podcasts | Page::Episodes => {
                                 library::show(app, ui, page)
@@ -450,6 +454,122 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 .data_mut(|data| data.insert_temp(scrolled_id, scroll.state.offset.y));
             header_shadow(ui, scroll.inner_rect, scroll.state.offset.y, palette.dark);
         });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MediaSection {
+    Music,
+    Podcasts,
+    Audiobooks,
+    SpotifyVideos,
+}
+
+fn media_section(page: &Page, filter: crate::model::SearchFilter) -> Option<MediaSection> {
+    match page {
+        Page::Home => Some(MediaSection::Music),
+        Page::Podcasts => Some(MediaSection::Podcasts),
+        Page::Search if filter == crate::model::SearchFilter::Audiobooks => {
+            Some(MediaSection::Audiobooks)
+        }
+        Page::SpotifyVideos => Some(MediaSection::SpotifyVideos),
+        _ => None,
+    }
+}
+
+fn media_title(app: &mut App, ui: &mut egui::Ui, current: MediaSection) {
+    use crate::i18n::gettext;
+    use crate::model::SearchFilter;
+    use crate::theme::Icon;
+
+    let palette = app.palette;
+    let options = [
+        (
+            MediaSection::Music,
+            gettext(app.locale, "Music"),
+            Page::Home,
+        ),
+        (
+            MediaSection::Podcasts,
+            gettext(app.locale, "Podcasts"),
+            Page::Podcasts,
+        ),
+        (
+            MediaSection::Audiobooks,
+            gettext(app.locale, "Audiobooks"),
+            Page::Search,
+        ),
+        (
+            MediaSection::SpotifyVideos,
+            gettext(app.locale, "Spotify Videos"),
+            Page::SpotifyVideos,
+        ),
+    ];
+    let title = &options
+        .iter()
+        .find(|(section, _, _)| *section == current)
+        .unwrap()
+        .1;
+    ui.add_space(4.0);
+    let response = ui.add(
+        egui::Button::new((
+            egui::RichText::new(title.as_ref())
+                .font(theme::bold(28.0))
+                .color(palette.text),
+            Icon::ChevronDown.image(palette.secondary, 18.0),
+        ))
+        .frame_when_inactive(false)
+        .min_size(vec2(0.0, 42.0)),
+    );
+    let accessible_name =
+        gettext(app.locale, "Switch media section from {section}").replace("{section}", title);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &accessible_name)
+    });
+    egui::Popup::menu(&response)
+        .frame(widgets::menu_frame(&palette))
+        .show(|ui| {
+            ui.set_min_width(176.0);
+            for (section, label, page) in options {
+                if widgets::menu_item(
+                    ui,
+                    &palette,
+                    (section == current).then_some(Icon::Check),
+                    &label,
+                ) && section != current
+                {
+                    if section == MediaSection::Audiobooks {
+                        app.actions
+                            .push(Action::SetSearchFilter(SearchFilter::Audiobooks));
+                    }
+                    app.actions.push(Action::Open(page));
+                }
+            }
+        });
+    ui.add_space(8.0);
+}
+
+fn spotify_videos(app: &mut App, ui: &mut egui::Ui) {
+    use crate::i18n::gettext;
+    use crate::theme::Icon;
+
+    theme::subtle(
+        ui,
+        &app.palette,
+        &gettext(app.locale, "Watch music videos in Spotify."),
+    );
+    if theme::soft_button(
+        ui,
+        &app.palette,
+        Some(Icon::ExternalLink),
+        &gettext(app.locale, "Open in Spotify"),
+        false,
+    )
+    .clicked()
+    {
+        app.actions.push(Action::OpenUrl(
+            "https://open.spotify.com/search/music%20videos".into(),
+        ));
+    }
 }
 
 /// Where the "Why?" link of the slow-app banner leads.

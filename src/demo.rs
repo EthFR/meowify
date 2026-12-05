@@ -4501,6 +4501,44 @@ mod tests {
     }
 
     #[test]
+    fn media_title_switches_between_all_four_sections() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("media-title-menu");
+        app.open(Page::Home);
+        for (current, next, page) in [
+            ("Music", "Podcasts", Page::Podcasts),
+            ("Podcasts", "Audiobooks", Page::Search),
+            ("Audiobooks", "Spotify Videos", Page::SpotifyVideos),
+            ("Spotify Videos", "Music", Page::Home),
+        ] {
+            accessible_frame(&ctx, &mut app, vec![]);
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let button = accessible_node(
+                &tree,
+                &format!("Switch media section from {current}"),
+                Role::Button,
+            );
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(button, AccessibleAction::Click, None)],
+            );
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let option = accessible_node(&tree, next, Role::Button);
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(option, AccessibleAction::Click, None)],
+            );
+            assert_eq!(app.page(), &page);
+            if page == Page::Search {
+                assert_eq!(app.search.filter, SearchFilter::Audiobooks);
+            }
+        }
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn settings_sidebar_opens_mcp_and_discord_controls() {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("settings-integrations");

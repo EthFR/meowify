@@ -3961,7 +3961,7 @@ impl App {
             Page::Song(id) => self.ensure_loaded(Page::Song(id)),
             // Notes are read from their file when the app starts; nothing
             // about them comes from Spotify.
-            Page::Settings | Page::Notes | Page::Note(_) => {}
+            Page::Settings | Page::Notes | Page::Note(_) | Page::SpotifyVideos => {}
         }
     }
 
@@ -6933,7 +6933,7 @@ impl App {
                 }
             }
             Page::Settings => self.refresh_autostart(),
-            Page::Notes | Page::Note(_) => {}
+            Page::Notes | Page::Note(_) | Page::SpotifyVideos => {}
         }
     }
 
