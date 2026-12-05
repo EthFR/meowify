@@ -136,6 +136,7 @@ struct Inner {
     /// and disk alone, so it cannot put the discarded bytes back.
     discards: Mutex<HashMap<String, u64>>,
     http: Http,
+    local_only: tokio::sync::watch::Sender<bool>,
     runtime: tokio::runtime::Handle,
     cache_dir: PathBuf,
     /// Local files found to hold no cover, so they are not read again.
@@ -156,6 +157,7 @@ impl ArtLoader {
                 textures: Mutex::new(HashMap::new()),
                 discards: Mutex::new(HashMap::new()),
                 http: http.into(),
+                local_only: tokio::sync::watch::channel(false).0,
                 runtime,
                 cache_dir,
                 coverless: Mutex::new(HashSet::new()),
@@ -166,6 +168,14 @@ impl ArtLoader {
     /// The image loader that scales this loader's artwork for painting.
     pub fn scaler(&self) -> CoverScaler {
         CoverScaler::new(self.inner.runtime.clone())
+    }
+
+    pub(crate) fn set_local_only(&self, enabled: bool) {
+        self.inner.local_only.send_if_modified(|local| {
+            let changed = *local != enabled;
+            *local = enabled;
+            changed
+        });
     }
 
     /// Bytes for `url`, from memory, disk, or the network.
@@ -487,6 +497,10 @@ impl Inner {
     }
 
     async fn fetch(self: &Arc<Self>, url: &str) -> Result<Arc<[u8]>, String> {
+        let mut local_only = self.local_only.subscribe();
+        if *local_only.borrow_and_update() && crate::local_tags::art_path(url).is_none() {
+            return Err("Artwork downloads are paused in Local mode.".into());
+        }
         if let Some(Entry::Ready {
             bytes: Some(bytes), ..
         }) = self
@@ -514,13 +528,11 @@ impl Inner {
                 // Read before asking: a discard while the request is out may
                 // be of the same bad bytes this response brings.
                 let discarded = self.discarded(url);
-                let mut response = self
-                    .http
-                    .client()?
-                    .get(url)
-                    .send()
-                    .await
-                    .map_err(|error| error.to_string())?;
+                let request = self.http.client()?.get(url).send();
+                let mut response = tokio::select! {
+                    _ = local_only.changed() => return Err("Artwork downloads are paused in Local mode.".into()),
+                    response = request => response.map_err(|error| error.to_string())?,
+                };
                 if !response.status().is_success() {
                     return Err(format!("artwork request failed: {}", response.status()));
                 }
@@ -533,7 +545,10 @@ impl Inner {
                     return Err("artwork is too large".to_string());
                 }
                 let mut bytes = Vec::new();
-                while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+                while let Some(chunk) = tokio::select! {
+                    _ = local_only.changed() => return Err("Artwork downloads are paused in Local mode.".into()),
+                    chunk = response.chunk() => chunk.map_err(|error| error.to_string())?,
+                } {
                     if bytes.len() + chunk.len() > MAX_ART_BYTES {
                         return Err("artwork is too large".to_string());
                     }

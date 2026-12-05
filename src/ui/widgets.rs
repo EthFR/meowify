@@ -450,6 +450,7 @@ fn menu_item_response(
     enabled: bool,
     highlighted: bool,
 ) -> (egui::Response, bool) {
+    let enabled = enabled && ui.is_enabled();
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, 28.0),
@@ -723,7 +724,9 @@ pub fn picked_menu(
     menu_separator(ui, &palette);
     // Local files queue only on this computer's player (#1002); the
     // others in the selection still go.
-    let queueable = songs.iter().any(|item| app.can_queue(item.uri()));
+    let queueable = songs
+        .iter()
+        .any(|item| !item.uri().is_empty() && app.can_queue(item.uri()));
     if menu_item_enabled(
         ui,
         &palette,
@@ -750,7 +753,13 @@ pub fn picked_menu(
         });
     }
     // Set one explicit saved state for the full selection.
-    let all_saved = uris.iter().all(|uri| app.is_saved(uri).unwrap_or(false));
+    let savable: Vec<String> = songs
+        .iter()
+        .filter(|item| playlist_track(item))
+        .map(|item| item.uri().to_owned())
+        .collect();
+    let all_saved =
+        !savable.is_empty() && savable.iter().all(|uri| app.is_saved(uri).unwrap_or(false));
     let (icon, text) = if all_saved {
         (
             Icon::HeartFilled,
@@ -759,9 +768,15 @@ pub fn picked_menu(
     } else {
         (Icon::Heart, gettext(locale, "Save to Liked Songs"))
     };
-    if menu_item(ui, &palette, Some(icon), &text) {
+    if menu_item_enabled(
+        ui,
+        &palette,
+        Some(icon),
+        &text,
+        !savable.is_empty() && app.network_reachable,
+    ) {
         app.actions.push(Action::SetSavedMany {
-            uris: uris.clone(),
+            uris: savable,
             saved: !all_saved,
         });
     }
@@ -769,11 +784,12 @@ pub fn picked_menu(
     // a sorted or filtered view. The caller only passes a playlist when
     // every picked row shares it.
     if let Some((playlist_id, _)) = editable_playlist
-        && menu_item(
+        && menu_item_enabled(
             ui,
             &palette,
             Some(Icon::Minus),
             &gettext(locale, "Remove from this playlist"),
+            app.network_reachable && !uris.is_empty(),
         )
     {
         app.actions.push(Action::RemoveFromPlaylist {
@@ -782,22 +798,55 @@ pub fn picked_menu(
             positions: positions.to_vec(),
         });
     }
+    if editable_playlist.is_none() {
+        menu_item_enabled(
+            ui,
+            &palette,
+            Some(Icon::Minus),
+            &gettext(locale, "Remove from this playlist"),
+            false,
+        );
+    }
     add_to_playlist_menu(ui, app, songs);
 }
 
 fn add_to_playlist_menu(ui: &mut Ui, app: &mut App, items: &[PlayableItem]) {
     let query_id = ui.make_persistent_id("add-to-playlist-query");
     let palette = app.palette;
+    let items: Vec<_> = items
+        .iter()
+        .filter(|item| playlist_track(item))
+        .cloned()
+        .collect();
+    if items.is_empty() || !app.network_reachable || app.user_id().is_none() {
+        menu_item_enabled(
+            ui,
+            &palette,
+            Some(Icon::ListPlus),
+            &gettext(app.locale, "Add to playlist"),
+            false,
+        );
+        ui.data_mut(|data| data.remove::<(u64, String)>(query_id));
+        return;
+    }
     let opened = menu_submenu_with_field(
         ui,
         &palette,
         Some(Icon::ListPlus),
         &gettext(app.locale, "Add to playlist"),
-        |ui| draw_playlist_picker(ui, app, items, query_id),
+        |ui| draw_playlist_picker(ui, app, &items, query_id),
     );
     if opened.is_none() {
         ui.data_mut(|data| data.remove::<(u64, String)>(query_id));
     }
+}
+
+pub(super) fn playlist_track(item: &PlayableItem) -> bool {
+    item.is_track()
+        && item
+            .uri()
+            .strip_prefix("spotify:track:")
+            .is_some_and(|id| !id.is_empty())
 }
 
 pub(super) fn draw_playlist_picker(
@@ -1286,7 +1335,7 @@ fn item_menu_contents(
     let uri = item.uri().to_string();
     let label = item.name().to_string();
     // A local file queues only on this computer's player (#1002).
-    let queueable = app.can_queue(&uri);
+    let queueable = !uri.is_empty() && app.can_queue(&uri);
     if menu_item_enabled(
         ui,
         &palette,
@@ -1313,12 +1362,12 @@ fn item_menu_contents(
     // Only a song the user queued, and only on this computer's queue: the
     // context's rows play themselves, and no other queue can be rewritten.
     if let (Some(RowContext::Queue), Some(index)) = (context, index)
-        && app.can_remove_from_queue(index)
-        && menu_item(
+        && menu_item_enabled(
             ui,
             &palette,
             Some(Icon::Minus),
             &gettext(locale, "Remove from queue"),
+            app.can_remove_from_queue(index),
         )
     {
         app.actions.push(Action::RemoveFromQueue {
@@ -1335,18 +1384,27 @@ fn item_menu_contents(
         } else {
             (Icon::Heart, gettext(locale, "Save to Liked Songs"))
         };
-        if menu_item(ui, &palette, Some(icon), &text) {
+        if menu_item_enabled(
+            ui,
+            &palette,
+            Some(icon),
+            &text,
+            playlist_track(item) && app.network_reachable,
+        ) {
             app.actions.push(Action::ToggleSaved(uri.clone()));
         }
-        add_to_playlist_menu(ui, app, std::slice::from_ref(item));
-    } else if menu_item(
+    } else if menu_item_enabled(
         ui,
         &palette,
         Some(Icon::Bookmark),
         &gettext(locale, "Save episode"),
+        uri.strip_prefix("spotify:episode:")
+            .is_some_and(|id| !id.is_empty())
+            && app.network_reachable,
     ) {
         app.actions.push(Action::ToggleSaved(uri.clone()));
     }
+    add_to_playlist_menu(ui, app, std::slice::from_ref(item));
     menu_separator(ui, &palette);
     playlist_song_menu(ui, app, item, context, index, position, &uri);
     song_info_menu(ui, app, item, &uri, &label);
@@ -1380,16 +1438,24 @@ fn item_menu_contents(
         &gettext(locale, "Share"),
         |ui| {
             ui.set_min_width(220.0);
-            if menu_item(
+            let spotify_item = util::uri_id(&uri).is_some()
+                && matches!(util::uri_kind(&uri), Some("track" | "episode"));
+            if menu_item_enabled(
                 ui,
                 &palette,
                 Some(Icon::Copy),
                 &gettext(locale, "Copy link"),
+                spotify_item,
             ) {
                 app.actions.push(Action::CopyLink(uri.clone()));
             }
-            let spotify_item = matches!(crate::util::uri_kind(&uri), Some("track" | "episode"));
-            if spotify_item && menu_item(ui, &palette, None, &gettext(locale, "Copy Spotify URI")) {
+            if menu_item_enabled(
+                ui,
+                &palette,
+                None,
+                &gettext(locale, "Copy Spotify URI"),
+                spotify_item,
+            ) {
                 app.actions.push(Action::CopyText(uri.clone()));
             }
             if let PlayableItem::Track(track) = item {
@@ -1431,11 +1497,12 @@ fn item_menu_contents(
                     );
                 }
             }
-            if menu_item(
+            if menu_item_enabled(
                 ui,
                 &palette,
                 Some(Icon::ExternalLink),
                 &gettext(locale, "Open in Spotify"),
+                spotify_item,
             ) {
                 app.actions.push(Action::OpenInSpotify(uri.clone()));
             }
@@ -1483,52 +1550,66 @@ fn playlist_song_menu(
     let has_folders =
         context.is_some_and(|context| song_folders_for(&app.settings, context).is_some());
     if editable.is_none() && hide_in.is_none() && !has_folders {
+        menu_item_enabled(
+            ui,
+            &palette,
+            Some(Icon::ListMusic),
+            &gettext(locale, "This playlist"),
+            false,
+        );
         return;
     }
-    menu_submenu(
+    submenu(
         ui,
         &palette,
         Some(Icon::ListMusic),
         &gettext(locale, "This playlist"),
+        Some(egui::PopupCloseBehavior::CloseOnClickOutside),
         |ui| {
             ui.set_min_width(220.0);
             if let Some(context) = context {
                 song_folder_menu(ui, app, context, &[uri.to_owned()]);
             }
             if let Some((playlist_id, can_move)) = editable {
-                if can_move && let Some(index) = index {
-                    if index > 0
-                        && menu_item(
-                            ui,
-                            &palette,
-                            Some(Icon::ChevronUp),
-                            &gettext(locale, "Move up"),
-                        )
-                    {
-                        app.actions.push(Action::MoveInPlaylist {
-                            playlist_id: playlist_id.clone(),
-                            from: index as u32,
-                            to: index as u32 - 1,
-                        });
-                    }
-                    if menu_item(
-                        ui,
-                        &palette,
-                        Some(Icon::ChevronDown),
-                        &gettext(locale, "Move down"),
-                    ) {
-                        app.actions.push(Action::MoveInPlaylist {
-                            playlist_id: playlist_id.clone(),
-                            from: index as u32,
-                            to: index as u32 + 2,
-                        });
-                    }
+                let move_index = index.filter(|_| can_move && app.network_reachable);
+                let total = app
+                    .known_playlist(playlist_id)
+                    .and_then(|playlist| playlist.items_count.as_ref().or(playlist.tracks.as_ref()))
+                    .map(|count| count.total as usize);
+                if menu_item_enabled(
+                    ui,
+                    &palette,
+                    Some(Icon::ChevronUp),
+                    &gettext(locale, "Move up"),
+                    move_index.is_some_and(|index| index > 0),
+                ) && let Some(index) = move_index
+                {
+                    app.actions.push(Action::MoveInPlaylist {
+                        playlist_id: playlist_id.clone(),
+                        from: index as u32,
+                        to: index as u32 - 1,
+                    });
                 }
-                if menu_item(
+                if menu_item_enabled(
+                    ui,
+                    &palette,
+                    Some(Icon::ChevronDown),
+                    &gettext(locale, "Move down"),
+                    move_index.is_some_and(|index| total.is_none_or(|total| index + 1 < total)),
+                ) && let Some(index) = move_index
+                {
+                    app.actions.push(Action::MoveInPlaylist {
+                        playlist_id: playlist_id.clone(),
+                        from: index as u32,
+                        to: index as u32 + 2,
+                    });
+                }
+                if menu_item_enabled(
                     ui,
                     &palette,
                     Some(Icon::Minus),
                     &gettext(locale, "Remove from this playlist"),
+                    app.network_reachable && !uri.is_empty(),
                 ) {
                     app.actions.push(Action::RemoveFromPlaylist {
                         playlist_id: playlist_id.clone(),
@@ -1559,9 +1640,6 @@ fn playlist_song_menu(
 fn song_info_menu(ui: &mut Ui, app: &mut App, item: &PlayableItem, uri: &str, label: &str) {
     let palette = app.palette;
     let locale = app.locale;
-    if matches!(item, PlayableItem::Episode(episode) if episode.show.is_none()) {
-        return;
-    }
     let heading = if item.is_track() {
         gettext(locale, "Song info")
     } else {
@@ -1571,23 +1649,23 @@ fn song_info_menu(ui: &mut Ui, app: &mut App, item: &PlayableItem, uri: &str, la
         ui.set_min_width(220.0);
         match item {
             PlayableItem::Track(track) => {
-                if uri.starts_with("spotify:track:")
-                    && menu_item(
-                        ui,
-                        &palette,
-                        Some(Icon::Info),
-                        &gettext(locale, "Song details"),
-                    )
-                {
+                if menu_item_enabled(
+                    ui,
+                    &palette,
+                    Some(Icon::Info),
+                    &gettext(locale, "Song details"),
+                    playlist_track(item),
+                ) {
                     app.actions
                         .push(Action::OpenSongDetails(Box::new(track.clone())));
                 }
                 note_menu_item(ui, app, uri, label);
-                if menu_item(
+                if menu_item_enabled(
                     ui,
                     &palette,
                     Some(Icon::Radio),
                     &gettext(locale, "Go to song radio"),
+                    util::station_uri(uri).is_some() && app.network_reachable,
                 ) {
                     app.actions.push(Action::OpenSongRadio {
                         uri: uri.to_owned(),
@@ -1623,26 +1701,25 @@ fn song_info_menu(ui: &mut Ui, app: &mut App, item: &PlayableItem, uri: &str, la
                         }
                     });
                 }
-                if let Some(album) = &track.album
-                    && !album.id.is_empty()
-                    && menu_item(
-                        ui,
-                        &palette,
-                        Some(Icon::Disc),
-                        &gettext(locale, "Go to album"),
-                    )
+                let album = track.album.as_ref().filter(|album| !album.id.is_empty());
+                if menu_item_enabled(
+                    ui,
+                    &palette,
+                    Some(Icon::Disc),
+                    &gettext(locale, "Go to album"),
+                    album.is_some(),
+                ) && let Some(album) = album
                 {
                     app.actions
                         .push(Action::Open(Page::Album(album.id.clone())));
                 }
-                if uri.starts_with("spotify:track:")
-                    && menu_item(
-                        ui,
-                        &palette,
-                        Some(Icon::Info),
-                        &gettext(locale, "View credits"),
-                    )
-                {
+                if menu_item_enabled(
+                    ui,
+                    &palette,
+                    Some(Icon::Info),
+                    &gettext(locale, "View credits"),
+                    playlist_track(item) && app.network_reachable,
+                ) {
                     app.actions
                         .push(Action::ShowDialog(Dialog::SongCredits(Box::new(
                             track.clone(),
@@ -1650,13 +1727,14 @@ fn song_info_menu(ui: &mut Ui, app: &mut App, item: &PlayableItem, uri: &str, la
                 }
             }
             PlayableItem::Episode(episode) => {
-                if let Some(show) = &episode.show
-                    && menu_item(
-                        ui,
-                        &palette,
-                        Some(Icon::Mic),
-                        &gettext(locale, "Go to podcast"),
-                    )
+                let show = episode.show.as_ref().filter(|show| !show.id.is_empty());
+                if menu_item_enabled(
+                    ui,
+                    &palette,
+                    Some(Icon::Mic),
+                    &gettext(locale, "Go to podcast"),
+                    show.is_some(),
+                ) && let Some(show) = show
                 {
                     app.actions.push(Action::Open(Page::Show(show.id.clone())));
                 }
@@ -1907,6 +1985,21 @@ pub fn context_menu_items(
                     owned: true,
                 }));
         }
+    } else if kind == "playlist" {
+        menu_item_enabled(
+            ui,
+            &palette,
+            Some(Icon::Pencil),
+            &gettext(locale, "Edit details"),
+            false,
+        );
+        menu_item_enabled(
+            ui,
+            &palette,
+            Some(Icon::Trash),
+            &gettext(locale, "Delete"),
+            false,
+        );
     }
     menu_separator(ui, &palette);
     if kind == "playlist"
@@ -1916,9 +2009,13 @@ pub fn context_menu_items(
             ("Duplicate playlist", Icon::Copy, true),
             ("Download playlist file", Icon::Download, false),
         ] {
-            if !app.playlist_transfer_busy
-                && menu_item(ui, &palette, Some(icon), &gettext(locale, label))
-            {
+            if menu_item_enabled(
+                ui,
+                &palette,
+                Some(icon),
+                &gettext(locale, label),
+                !app.playlist_transfer_busy && (!duplicate || app.network_reachable),
+            ) {
                 app.actions.push(Action::TransferPlaylist {
                     id: id.to_owned(),
                     name: name.to_owned(),

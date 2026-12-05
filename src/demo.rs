@@ -4940,19 +4940,92 @@ mod tests {
     }
 
     #[test]
-    fn artwork_mini_player_shows_the_lyrics_label_at_minimum_size() {
+    fn local_library_switches_without_exposing_spotify_and_keeps_its_own_playlists() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("local-library-mode");
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let local = accessible_node(&tree, "Local", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(local, AccessibleAction::Click, None)],
+        );
+        assert!(app.settings.local_library_mode);
+        assert!(!app.is_connected());
+        assert!(app.now_playing().is_none());
+        let path = std::path::PathBuf::from("local-library/song.mp3");
+        app.private_music = vec![path.clone()];
+        app.actions.extend([
+            Action::CreatePrivateFolder("Weekend".into()),
+            Action::CreatePrivatePlaylist {
+                name: "Road trip".into(),
+                folder: Some("Weekend".into()),
+            },
+            Action::AddPrivatePlaylistFile {
+                playlist: "Road trip".into(),
+                path,
+            },
+        ]);
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert!(app.settings.local_playlist_folders["Weekend"].contains("Road trip"));
+        assert_eq!(
+            app.settings.local_playlists["Road trip"],
+            [std::path::PathBuf::from("song.mp3")]
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let online = accessible_node(&tree, "Online", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(online, AccessibleAction::Click, None)],
+        );
+        assert!(!app.settings.local_library_mode);
+        assert!(app.settings.local_playlists.contains_key("Road trip"));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn glass_backdrops_make_surfaces_translucent_without_dimming_text() {
+        let (ctx, mut app) = accessible_app("glass-backdrops");
+        accessible_frame(&ctx, &mut app, vec![]);
+        let original = app.palette;
+        app.actions.push(Action::SetGlassBackdrop(true));
+        accessible_frame(&ctx, &mut app, vec![]);
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert!(app.settings.glass_backdrop);
+        assert!(app.palette.panel.a() < original.panel.a());
+        assert!(app.palette.overlay.a() < original.overlay.a());
+        assert_eq!(app.palette.text, original.text);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn artwork_mini_player_shows_the_lyrics_icon_at_minimum_size() {
         let (ctx, mut app) = accessible_app("artwork-mini-player-lyrics-button");
-        let render = |app: &mut App, ui: &mut egui::Ui| {
-            crate::ui::mini_player::show(app, ui.ctx());
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(280.0, 360.0));
+        let mut render = || {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| crate::ui::mini_player::show(&mut app, ui.ctx()),
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
         };
-        let size = egui::vec2(280.0, 360.0);
-        view_frame_sized(&ctx, &mut app, vec![], render, size);
-        let text = view_frame_sized(&ctx, &mut app, vec![], render, size);
-        let (_, caption) = text
+        render();
+        let tree = render();
+        let bounds = tree
+            .nodes
             .iter()
-            .find(|(label, _)| label == "Lyrics")
-            .expect("a visible Lyrics caption at the smallest size");
-        assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(*caption));
+            .find(|(_, node)| {
+                node.label() == Some("Lyrics") && node.role() == egui::accesskit::Role::CheckBox
+            })
+            .and_then(|(_, node)| node.bounds())
+            .expect("a visible Lyrics icon at the smallest size");
+        assert!(bounds.x0 >= 0.0 && bounds.x1 <= 280.0 && bounds.y0 >= 0.0 && bounds.y1 <= 360.0);
         app.backend.shutdown();
     }
 
@@ -12890,12 +12963,6 @@ mod tests {
                 ((bounds.y0 + bounds.y1) / 2.0) as f32,
             )
         };
-        let has_remove = |tree: &egui::accesskit::TreeUpdate| {
-            tree.nodes
-                .iter()
-                .any(|(_, node)| node.label() == Some("Remove from queue"))
-        };
-
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let next_up = row_center(&tree, "Otomo");
         accessible_frame(
@@ -12905,7 +12972,12 @@ mod tests {
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         accessible_node(&tree, "Add to queue", Role::Button);
-        assert!(!has_remove(&tree), "a Next up row cannot be removed");
+        let remove = accessible_node(&tree, "Remove from queue", Role::Button);
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(id, node)| *id == remove && node.is_disabled())
+        );
         accessible_frame(
             &ctx,
             &mut app,
@@ -14603,8 +14675,7 @@ mod tests {
                 "unsorted menu is missing {label}"
             );
         }
-        // A sorted view keeps the URI-based removal but drops the
-        // positional moves: screen positions no longer match the server's.
+        // Positional moves stay visible but cannot change a sorted view.
         let painted = paint(&ctx, &mut app, &item, &sorted, vec![]);
         assert!(
             painted
@@ -14613,9 +14684,23 @@ mod tests {
             "sorted menu lost its removal"
         );
         for label in ["Move up", "Move down"] {
+            let point = painted
+                .iter()
+                .find(|(text, _)| text == label)
+                .unwrap()
+                .1
+                .center();
+            app.actions.clear();
+            paint(
+                &ctx,
+                &mut app,
+                &item,
+                &sorted,
+                pointer_click(point, egui::PointerButton::Primary),
+            );
             assert!(
-                !painted.iter().any(|(text, _)| text == label),
-                "sorted menu must not offer {label}"
+                app.actions.is_empty(),
+                "{label} must be disabled in a sorted playlist"
             );
         }
         // Clicking the sorted removal removes that song by URI.
@@ -14636,16 +14721,19 @@ mod tests {
         assert!(
             matches!(app.actions.as_slice(), [Action::RemoveFromPlaylist { playlist_id, uris, .. }] if playlist_id == "pl1" && uris == std::slice::from_ref(&uri))
         );
-        // A view without edit rights offers no removal at all.
+        // A view without edit rights shows the playlist menu as disabled.
         let readonly = RowContext::View {
             uris: Arc::from([uri.clone()]),
             context_uri: "spotify:playlist:pl1".into(),
             editable_playlist: None,
         };
         let painted = paint(&ctx, &mut app, &item, &readonly, vec![]);
+        let readonly_menu = click_menu_entry(&painted, "This playlist");
+        let painted = paint(&ctx, &mut app, &item, &readonly, readonly_menu);
         assert!(
-            !painted.iter().any(|(text, _)| text == "This playlist"),
-            "a read-only view must not offer an empty playlist submenu"
+            !painted
+                .iter()
+                .any(|(text, _)| text == "Remove from this playlist")
         );
         // The multi-select menu removes the whole selection by URI too.
         let songs = vec![PlayableItem::Track(track(0)), PlayableItem::Track(track(1))];

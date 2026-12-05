@@ -834,6 +834,13 @@ pub enum Command {
     /// player does when it starts.
     ScanLocalFiles(std::path::PathBuf),
     ListPrivateMusic,
+    SetLocalLibrary {
+        enabled: bool,
+        restore: bool,
+        reachable: bool,
+    },
+    ImportPrivateLink(String),
+    OpenPrivateVideo(std::path::PathBuf),
     ImportPrivateMusic {
         selected: std::pin::Pin<
             Box<dyn std::future::Future<Output = Option<Vec<rfd::FileHandle>>> + Send>,
@@ -1086,6 +1093,7 @@ pub struct LyricsRequest {
 }
 
 pub enum Event {
+    PrivateLinkImported(Result<Vec<std::path::PathBuf>, String>),
     PrivateMusicListed {
         files: Vec<std::path::PathBuf>,
         import_failed: Option<usize>,
@@ -1313,6 +1321,7 @@ pub struct Backend {
     activity: Arc<NetActivity>,
     thread: Option<std::thread::JoinHandle<()>>,
     offline: bool,
+    local_library: bool,
     #[cfg(test)]
     network_statuses: std::sync::Mutex<Vec<bool>>,
     #[cfg(test)]
@@ -1419,6 +1428,7 @@ impl Backend {
             activity,
             thread: Some(thread),
             offline: false,
+            local_library: false,
             #[cfg(test)]
             network_statuses: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1468,7 +1478,20 @@ impl Backend {
         self.offline = offline;
     }
 
+    pub fn set_local_library(&mut self, enabled: bool, restore: bool, reachable: bool) {
+        self.local_library = enabled;
+        self.art.set_local_only(enabled);
+        let _ = self.commands.send(Command::SetLocalLibrary {
+            enabled,
+            restore,
+            reachable,
+        });
+    }
+
     pub fn send(&self, command: Command) {
+        if self.local_library && !command.allowed_in_local_library() {
+            return;
+        }
         #[cfg(test)]
         if let Command::StoreLibraryCache(cache) = &command {
             self.library_cache_stores
@@ -1566,8 +1589,8 @@ impl Backend {
             return;
         }
         let selected = rfd::AsyncFileDialog::new()
-            .set_title("Add audio files to Spotifast")
-            .add_filter("Audio files", &["mp3", "flac"])
+            .set_title("Add media to Meowify")
+            .add_filter("Audio and video", &["mp3", "flac", "mp4", "webm"])
             .pick_files();
         self.send(Command::ImportPrivateMusic {
             selected: Box::pin(selected),
@@ -1870,6 +1893,21 @@ impl Backend {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+impl Command {
+    fn allowed_in_local_library(&self) -> bool {
+        matches!(
+            self,
+            Self::SetLocalLibrary { .. }
+                | Self::ListPrivateMusic
+                | Self::ImportPrivateMusic { .. }
+                | Self::ImportPrivateLink(_)
+                | Self::PlayPrivateMusic { .. }
+                | Self::OpenPrivateVideo(_)
+                | Self::Shutdown
+        )
     }
 }
 
@@ -2385,8 +2423,18 @@ impl Worker {
             self.events.clone(),
             self.waker.clone(),
         ));
+        let mut local_library = false;
         while let Some(command) = commands.recv().await {
+            if local_library && !command.allowed_in_local_library() {
+                if let Command::EngineConnected { engine, .. } = command
+                    && let Some(engine) = *engine
+                {
+                    engine.shutdown();
+                }
+                continue;
+            }
             if self.restoring_proxy
+                && !local_library
                 && !matches!(
                     &command,
                     Command::ProxyRestored { .. }
@@ -2394,6 +2442,7 @@ impl Worker {
                         | Command::SignIn { .. }
                         | Command::SignOut
                         | Command::CancelSignIn
+                        | Command::SetLocalLibrary { .. }
                         | Command::Shutdown
                 )
             {
@@ -2401,6 +2450,48 @@ impl Worker {
                 continue;
             }
             match command {
+                Command::SetLocalLibrary {
+                    enabled,
+                    restore,
+                    reachable,
+                } => {
+                    if local_library == enabled {
+                        continue;
+                    }
+                    local_library = enabled;
+                    if enabled {
+                        self.session.send_modify(|generation| *generation += 1);
+                        self.cancel_search();
+                        self.cancel_engine_retry();
+                        self.rootlist_pending = false;
+                        self.album_type_lookup.clear_engine_work();
+                        self.playlist_header_lookup.clear_engine_work();
+                        self.waiting_for_proxy.clear();
+                        self.restoring_proxy = false;
+                        self.authorization_attempt += 1;
+                        if let Some(cancel) = self.cancel_signin.take() {
+                            let _ = cancel.send(true);
+                        }
+                        self.authorizing_source = None;
+                        self.pending_authorization = None;
+                        self.engine_busy = false;
+                        self.credentials.invalidate(CredentialSlot::Playback);
+                        self.carry_volume();
+                        if let Some(engine) = self.engine.take() {
+                            engine.shutdown();
+                        }
+                        self.stop_kept_player();
+                        self.stop_soloist().await;
+                    } else {
+                        self.network_reachable = reachable;
+                        if self.signed_in {
+                            self.resume_engine();
+                        } else if restore {
+                            self.spotify_restore_started = false;
+                            self.restore_session();
+                        }
+                    }
+                }
                 Command::Soloist {
                     enabled,
                     key,
@@ -2597,6 +2688,26 @@ impl Worker {
                             import_failed: None,
                         });
                         waker.wake();
+                    });
+                }
+                Command::ImportPrivateLink(url) => {
+                    let folder = crate::private_music::folder(&self.dirs);
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::spawn(async move {
+                        let result = crate::private_music::download(&folder, &url).await;
+                        let _ = events.send(Event::PrivateLinkImported(result));
+                        waker.wake();
+                    });
+                }
+                Command::OpenPrivateVideo(path) => {
+                    let folder = crate::private_music::folder(&self.dirs);
+                    tokio::task::spawn_blocking(move || {
+                        if path.parent() == Some(folder.as_path())
+                            && crate::private_music::is_video(&path)
+                        {
+                            let _ = crate::opener::open(path);
+                        }
                     });
                 }
                 Command::ImportPrivateMusic { selected } => {
@@ -4324,6 +4435,7 @@ impl Worker {
         let commands = self.commands.clone();
         let waker = self.waker.clone();
         let session_generation = self.album_type_lookup.session_generation;
+        let mut active_session = self.session.subscribe();
         tokio::spawn(async move {
             let cache = match config.open_cache() {
                 Ok(cache) => cache,
@@ -4338,15 +4450,17 @@ impl Worker {
                     return;
                 }
             };
-            let connect_outcome = connect_engine_with_deadline(Engine::connect(
+            let connect_outcome = tokio::select! {
+                _ = active_session.changed() => return,
+                outcome = connect_engine_with_deadline(Engine::connect(
                 &config,
                 proxy,
                 credentials,
                 cache,
                 notify,
                 kept,
-            ))
-            .await;
+                )) => outcome,
+            };
             let outcome = match connect_outcome {
                 Ok(Ok(engine)) => Command::EngineConnected {
                     lease: lease.clone(),

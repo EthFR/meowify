@@ -1480,6 +1480,32 @@ pub enum Action {
     DeleteNote(String),
     ToggleSidebar,
     ImportPrivateMusic,
+    SetLocalLibraryMode(bool),
+    SetGlassBackdrop(bool),
+    ImportPrivateLink(String),
+    CreatePrivatePlaylist {
+        name: String,
+        folder: Option<String>,
+    },
+    CreatePrivateFolder(String),
+    MovePrivatePlaylist {
+        playlist: String,
+        folder: Option<String>,
+    },
+    AddPrivatePlaylistFile {
+        playlist: String,
+        path: std::path::PathBuf,
+    },
+    RemovePrivatePlaylistFile {
+        playlist: String,
+        index: usize,
+    },
+    MovePrivatePlaylistFileUp {
+        playlist: String,
+        index: usize,
+    },
+    PlayPrivatePlaylist(String),
+    NewPlaylistInLibraryFolder(String),
     PlayPrivateMusic(std::path::PathBuf),
     StopPrivateMusic,
     SetSleepTimer(Option<std::time::Duration>),

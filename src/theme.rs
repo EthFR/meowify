@@ -39,6 +39,21 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub fn glass(mut self, desktop: bool) -> Self {
+        let tint = |color: Color32, alpha| {
+            let [r, g, b, _] = color.to_srgba_unmultiplied();
+            Color32::from_rgba_unmultiplied(r, g, b, alpha)
+        };
+        if desktop {
+            self.window = tint(self.window, 205);
+        }
+        self.panel = tint(self.panel, 211);
+        self.overlay = tint(self.overlay, 239);
+        self.surface = tint(self.surface, 220);
+        self.surface_hover = tint(self.surface_hover, 234);
+        self
+    }
+
     pub fn dark() -> Self {
         Self {
             dark: true,
@@ -485,6 +500,7 @@ fastframe_icons::icons! {
         Info => lucide "info",
         Laptop => "laptop",
         Library => "library",
+        Folder => "folder",
         LayoutGrid => "layout-grid",
         LayoutList => "layout-list",
         ListEnd => "list-end",

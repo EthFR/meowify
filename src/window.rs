@@ -17,6 +17,38 @@ pub fn on_top_unavailable(locale: crate::i18n::Locale) -> std::borrow::Cow<'stat
 /// the help page the no-window dialog offers.
 pub const DOWNLOAD_PAGE: &str = "https://spotifast.rocks/download/";
 
+/// Apply Desktop Acrylic to a transparent Windows client area.
+#[cfg(windows)]
+pub fn enable_glass_backdrop(handle: raw_window_handle::WindowHandle<'_>) -> bool {
+    use raw_window_handle::RawWindowHandle;
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DwmExtendFrameIntoClientArea,
+        DwmSetWindowAttribute,
+    };
+    use windows_sys::Win32::UI::Controls::MARGINS;
+    let RawWindowHandle::Win32(window) = handle.as_raw() else {
+        return false;
+    };
+    let hwnd = window.hwnd.get() as _;
+    let backdrop = DWMSBT_TRANSIENTWINDOW;
+    let margins = MARGINS {
+        cxLeftWidth: -1,
+        cxRightWidth: -1,
+        cyTopHeight: -1,
+        cyBottomHeight: -1,
+    };
+    // The borrowed handle keeps the window valid throughout these calls.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE as u32,
+            (&backdrop as *const i32).cast(),
+            size_of::<i32>() as u32,
+        ) >= 0
+            && DwmExtendFrameIntoClientArea(hwnd, &margins) >= 0
+    }
+}
+
 /// The dialog fastframe-graphics shows when no window could open, in the
 /// interface language: Windows on ARM is pointed at Microsoft's
 /// compatibility pack, where its OpenGL comes from; anything else at the

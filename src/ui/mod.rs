@@ -10,6 +10,7 @@ pub(crate) mod friends;
 pub mod home;
 mod keys;
 pub mod library;
+mod local_library;
 pub mod login;
 mod lyrics;
 pub(crate) mod mini_player;
@@ -43,6 +44,14 @@ use crate::theme::{self, Icon};
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let ctx = &ctx;
+    if app.settings.local_library_mode {
+        player_bar::end_tint_session(ctx);
+        local_library::show(app, ui);
+        toasts(app, ctx, 20.0);
+        caption_buttons(ui, &app.palette, app.locale);
+        fastframe_titlebar::resize(ui);
+        return;
+    }
     keys::handle(app, ctx);
     for path in winamp::dropped_skins(ctx) {
         app.actions.push(Action::InstallSkin(path));
@@ -71,17 +80,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             egui::Area::new(Id::new("signed-out-private-music"))
                 .anchor(egui::Align2::LEFT_BOTTOM, vec2(16.0, -14.0))
                 .show(ctx, |ui| {
-                    if theme::soft_button(
-                        ui,
-                        &app.palette,
-                        Some(Icon::Music),
-                        &crate::i18n::gettext(app.locale, "On this device"),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::Open(Page::PrivateMusic));
-                    }
+                    local_library::switcher(app, ui);
                 });
         }
         update::show(app, ctx);
@@ -139,6 +138,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         lyrics::fullscreen(app, ui);
     } else {
         sidebar::show(app, ui);
+        if !app.settings.sidebar_visible {
+            local_library::switcher(app, ui);
+        }
         playback_side_panel(app, ui);
         if app.show_queue_panel && app.show_lyrics_panel && !playlist_mix::visible(app) {
             lyrics::side_panel(app, ui);

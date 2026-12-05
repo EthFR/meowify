@@ -36,6 +36,7 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
             .with_min_inner_size([MIN_WIDTH, MIN_HEIGHT])
             .with_decorations(false)
             .with_resizable(true)
+            .with_transparent(app.glass_backdrop_active)
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop),
         |ui, class| {
@@ -120,6 +121,11 @@ fn layout(app: &mut App, ui: &mut Ui, parent: ViewportId, native: bool) {
     }
 
     let action_start = app.actions.len();
+    let panels_opacity = crate::motion::change_opacity(
+        ui.ctx(),
+        ui.make_persistent_id("mini-side-panels"),
+        egui::Id::new((app.show_mini_queue, app.show_mini_lyrics)),
+    );
     if ui.available_width() >= MIN_WIDTH - 26.0 + panel_width {
         let panel_frame = Frame::new().inner_margin(Margin::same(9));
         if app.show_mini_lyrics {
@@ -129,6 +135,7 @@ fn layout(app: &mut App, ui: &mut Ui, parent: ViewportId, native: bool) {
                 .show_separator_line(false)
                 .frame(panel_frame)
                 .show(ui, |ui| {
+                    ui.multiply_opacity(panels_opacity);
                     panel_header(app, ui, "Lyrics", Action::ToggleMiniLyrics);
                     let now = app.now_playing();
                     super::lyrics::synced_card_contents(
@@ -147,6 +154,7 @@ fn layout(app: &mut App, ui: &mut Ui, parent: ViewportId, native: bool) {
                 .show_separator_line(false)
                 .frame(panel_frame)
                 .show(ui, |ui| {
+                    ui.multiply_opacity(panels_opacity);
                     panel_header(app, ui, "Queue", Action::ToggleMiniQueue);
                     super::queue::compact_contents(app, ui);
                 });
@@ -365,10 +373,8 @@ fn track_footer(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>) {
     let button_size = 18.0;
     let lyrics = gettext(locale, "Lyrics");
     let button_gap = 4.0;
-    let text_width = ui.available_width()
-        - 3.0 * (button_size + theme::ICON_BUTTON_PAD)
-        - 4.0 * button_gap
-        - theme::soft_button_width(ui, &lyrics);
+    let text_width =
+        ui.available_width() - 4.0 * (button_size + theme::ICON_BUTTON_PAD + button_gap);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = button_gap;
         ui.allocate_ui_with_layout(
@@ -416,11 +422,26 @@ fn track_footer(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>) {
         if response.clicked() {
             app.actions.push(Action::ToggleMiniQueue);
         }
-        let response = theme::soft_button(ui, &palette, None, &lyrics, app.show_mini_lyrics);
+        let response = ui
+            .add_enabled_ui(now.is_some_and(|track| !track.is_episode), |ui| {
+                theme::icon_button(
+                    ui,
+                    Icon::Mic,
+                    button_size,
+                    if app.show_mini_lyrics {
+                        palette.accent
+                    } else {
+                        palette.secondary
+                    },
+                    palette.text,
+                    &lyrics,
+                )
+            })
+            .inner;
         response.widget_info(|| {
             egui::WidgetInfo::selected(
                 egui::WidgetType::Checkbox,
-                true,
+                response.enabled(),
                 app.show_mini_lyrics,
                 &lyrics,
             )
@@ -429,15 +450,22 @@ fn track_footer(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>) {
             app.actions.push(Action::ToggleMiniLyrics);
         }
         ui.push_id(item.as_ref().map(|item| item.uri()), |ui| {
+            let can_add = app.network_reachable
+                && app.user_id().is_some()
+                && item.as_ref().is_some_and(widgets::playlist_track);
             ui.add_enabled_ui(item.is_some(), |ui| {
-                let add = theme::icon_button(
-                    ui,
-                    Icon::ListPlus,
-                    button_size,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(locale, "Add to playlist"),
-                );
+                let add = ui
+                    .add_enabled_ui(can_add, |ui| {
+                        theme::icon_button(
+                            ui,
+                            Icon::ListPlus,
+                            button_size,
+                            palette.secondary,
+                            palette.text,
+                            &gettext(locale, "Add to playlist"),
+                        )
+                    })
+                    .inner;
                 let more = theme::icon_button(
                     ui,
                     Icon::Ellipsis,
@@ -448,19 +476,26 @@ fn track_footer(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>) {
                 );
                 if let Some(item) = item.as_ref() {
                     let query_id = add.id.with("playlist-query");
-                    let picker = egui::Popup::menu(&add)
-                        .align(egui::RectAlign::TOP_END)
-                        .frame(widgets::menu_frame(&palette))
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .show(|ui| {
-                            widgets::draw_playlist_picker(
-                                ui,
-                                app,
-                                std::slice::from_ref(item),
-                                query_id,
-                            )
-                        });
+                    let picker = can_add
+                        .then(|| {
+                            egui::Popup::menu(&add)
+                                .align(egui::RectAlign::TOP_END)
+                                .frame(widgets::menu_frame(&palette))
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                .show(|ui| {
+                                    widgets::draw_playlist_picker(
+                                        ui,
+                                        app,
+                                        std::slice::from_ref(item),
+                                        query_id,
+                                    )
+                                })
+                        })
+                        .flatten();
                     if picker.is_none() {
+                        if !can_add {
+                            egui::Popup::close_id(ui.ctx(), egui::Popup::default_response_id(&add));
+                        }
                         ui.data_mut(|data| data.remove::<(u64, String)>(query_id));
                     }
                     egui::Popup::menu(&more)

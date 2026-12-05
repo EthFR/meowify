@@ -2016,16 +2016,14 @@ fn playlist_mix(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist, label: &s
     }
 }
 
-fn playlist_transfer_buttons(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist) {
+fn playlist_transfer_buttons(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist, cached: bool) {
     for (label, icon, duplicate) in [
         ("Download playlist file", Icon::Download, false),
         ("Duplicate playlist", Icon::Copy, true),
     ] {
-        if duplicate && !app.network_reachable {
-            continue;
-        }
+        let available = app.network_reachable || (!duplicate && cached);
         let clicked = ui
-            .add_enabled_ui(!app.playlist_transfer_busy, |ui| {
+            .add_enabled_ui(available && !app.playlist_transfer_busy, |ui| {
                 theme::soft_button(
                     ui,
                     &app.palette,
@@ -2307,41 +2305,47 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             let editable = app
                 .can_edit_playlist(playlist)
                 .then(|| (playlist.id.clone(), playlist.snapshot_id.clone()));
-            if app.network_reachable {
+            {
                 let palette = app.palette;
                 let locale = app.locale;
                 ui.horizontal_wrapped(|ui| {
-                    if editable.is_some()
-                        && theme::soft_button(
-                            ui,
-                            &palette,
-                            Some(Icon::Plus),
-                            &gettext(locale, "Add songs"),
-                            false,
+                    if ui
+                        .add_enabled_ui(
+                            editable.is_some() && app.network_reachable && page.pending_writes == 0,
+                            |ui| {
+                                theme::soft_button(
+                                    ui,
+                                    &palette,
+                                    Some(Icon::Plus),
+                                    &gettext(locale, "Add songs"),
+                                    false,
+                                )
+                            },
                         )
+                        .inner
                         .clicked()
                     {
                         add_songs_dialog(app, playlist);
                     }
-                    if owned
-                        && theme::soft_button(
-                            ui,
-                            &palette,
-                            Some(Icon::Pencil),
-                            &gettext(locale, "Name & details"),
-                            false,
-                        )
+                    if ui
+                        .add_enabled_ui(owned && app.network_reachable, |ui| {
+                            theme::soft_button(
+                                ui,
+                                &palette,
+                                Some(Icon::Pencil),
+                                &gettext(locale, "Name & details"),
+                                false,
+                            )
+                        })
+                        .inner
                         .clicked()
                     {
                         playlist_dialog(app, playlist);
                     }
                     playlist_mix(app, ui, playlist, &gettext(locale, "Mix"));
-                    playlist_transfer_buttons(app, ui, playlist);
+                    playlist_transfer_buttons(app, ui, playlist, page.items.is_complete());
                 });
                 ui.add_space(8.0);
-            }
-            if !app.network_reachable && page.items.is_complete() {
-                playlist_transfer_buttons(app, ui, playlist);
             }
             song_folder_bar(app, ui, id, active_folder.as_deref());
             let empty_editable = (active_folder.is_none()

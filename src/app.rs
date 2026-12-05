@@ -739,8 +739,12 @@ pub struct App {
     pub(crate) show_mini_lyrics: bool,
     pub(crate) mini_queue_picker: bool,
     pub(crate) tray_song_actions_pending: bool,
+    pub glass_backdrop_active: bool,
     pub(crate) now_playing_compact: bool,
     pub(crate) private_music: Vec<std::path::PathBuf>,
+    private_queue: std::collections::VecDeque<std::path::PathBuf>,
+    restore_online_session: bool,
+    pending_playlist_folder: Option<String>,
     pub(crate) private_importing: bool,
     pub(crate) private_playing: Option<(std::path::PathBuf, Arc<std::sync::atomic::AtomicBool>)>,
     pub(crate) sleep_until: Option<Instant>,
@@ -1254,13 +1258,17 @@ impl App {
             std::sync::Arc::clone(&tap),
             std::sync::Arc::clone(&eq),
         );
-        let backend = Backend::spawn(
+        let mut backend = Backend::spawn(
             dirs.clone(),
             engine_config,
             settings.web_client_id.clone(),
             waker.clone(),
-            options.restore_sign_in,
+            options.restore_sign_in && !settings.local_library_mode,
         );
+        if settings.local_library_mode {
+            backend.set_local_library(true, options.restore_sign_in, false);
+            settings.winamp_window = false;
+        }
         let locale = settings.language.resolve();
         let applied_proxy = if options.restore_sign_in {
             crate::settings::ProxyConfig::Invalid(
@@ -1527,8 +1535,12 @@ impl App {
             show_mini_lyrics: false,
             mini_queue_picker: false,
             tray_song_actions_pending: false,
+            glass_backdrop_active: false,
             now_playing_compact: false,
             private_music: Vec::new(),
+            private_queue: Default::default(),
+            restore_online_session: options.restore_sign_in,
+            pending_playlist_folder: None,
             private_importing: false,
             private_playing: None,
             sleep_until: None,
@@ -1684,7 +1696,7 @@ impl App {
             pixels_per_point: 1.0,
         };
         app.local.volume = app.settings.volume;
-        if app.page() == &Page::PrivateMusic {
+        if app.settings.local_library_mode || app.page() == &Page::PrivateMusic {
             app.backend.send(Command::ListPrivateMusic);
         }
         if let Some(folder) = app.settings.local_files_folder() {
@@ -1920,7 +1932,7 @@ impl App {
     }
 
     pub fn is_connected(&self) -> bool {
-        matches!(self.auth, AuthStatus::Connected { .. })
+        !self.settings.local_library_mode && matches!(self.auth, AuthStatus::Connected { .. })
     }
 
     pub fn show_soloist_onboarding(&self) -> bool {
@@ -2508,6 +2520,9 @@ impl App {
     }
 
     pub fn now_playing(&self) -> Option<NowPlaying> {
+        if self.settings.local_library_mode {
+            return None;
+        }
         if let Some(now) = &self.frame_now {
             return Some(now.clone());
         }
@@ -2517,6 +2532,10 @@ impl App {
     }
 
     fn refresh_frame_now(&mut self) {
+        if self.settings.local_library_mode {
+            self.frame_now = None;
+            return;
+        }
         self.frame_now = self
             .requested_track_preview()
             .or_else(|| self.now_playing_live())
@@ -3167,6 +3186,13 @@ impl App {
                         }
                     }
                 }
+                Event::PrivateLinkImported(result) => {
+                    self.private_importing = false;
+                    match result {
+                        Ok(files) => self.private_music = files,
+                        Err(error) => self.toast_error(error),
+                    }
+                }
                 Event::PrivateMusicEnded { cancelled, result } => {
                     if self
                         .private_playing
@@ -3175,7 +3201,10 @@ impl App {
                     {
                         self.private_playing = None;
                         if let Err(error) = result {
+                            self.private_queue.clear();
                             self.toast_error(error);
+                        } else if let Some(next) = self.private_queue.pop_front() {
+                            self.play_private_file(next);
                         }
                     }
                 }
@@ -6091,6 +6120,11 @@ impl App {
                 Palette::light()
             }
         });
+        let palette = if self.settings.glass_backdrop && !self.settings.winamp_window {
+            palette.glass(self.glass_backdrop_active)
+        } else {
+            palette
+        };
         if self.applied_dark != Some(dark) || self.palette != palette {
             // The first colours need no reveal, and the mini player's window
             // is drawn by its skin.
@@ -9591,6 +9625,7 @@ impl App {
                 self.request_user_names(adders);
             }
             ApiResponse::PlaylistCreated(result) => {
+                let target_folder = self.pending_playlist_folder.take();
                 self.playlist_busy = false;
                 match result {
                     Ok(playlist) => {
@@ -9611,6 +9646,13 @@ impl App {
                                 uris: add_uris,
                                 position: None,
                             });
+                        }
+                        if let Some(folder) = target_folder
+                            && let Some(members) =
+                                self.settings.local_library_folders.get_mut(&folder)
+                        {
+                            members.insert(playlist.uri.clone());
+                            self.mark_settings_dirty();
                         }
                         self.open(Page::Playlist(playlist.id.clone()));
                         if mixed {
@@ -10713,12 +10755,16 @@ impl App {
     // ---- navigation ------------------------------------------------------------
 
     pub fn open(&mut self, page: Page) {
+        if page == Page::PrivateMusic && !self.settings.local_library_mode {
+            self.actions.push(Action::SetLocalLibraryMode(true));
+            return;
+        }
+        if self.settings.local_library_mode {
+            return;
+        }
         if let Page::Note(id) = page {
             self.show_note(id, false);
             return;
-        }
-        if page == Page::PrivateMusic && !self.private_importing {
-            self.backend.send(Command::ListPrivateMusic);
         }
         self.pending_link = None;
         self.linked_song = None;
@@ -10753,6 +10799,27 @@ impl App {
         if let Some((_, cancelled)) = self.private_playing.take() {
             cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    fn play_private_file(&mut self, path: std::path::PathBuf) {
+        if !self.private_music.contains(&path) {
+            return;
+        }
+        self.stop_private_music();
+        if crate::private_music::is_video(&path) {
+            self.backend.send(Command::OpenPrivateVideo(path));
+            return;
+        }
+        if self.believed_playing() && !self.settings.local_library_mode {
+            self.toggle_play();
+        }
+        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.private_playing = Some((path.clone(), Arc::clone(&cancelled)));
+        self.backend.send(Command::PlayPrivateMusic {
+            path,
+            cancelled,
+            volume: self.settings.volume,
+        });
     }
 
     /// Hands the app a Spotify link from outside, a canonical URI as
@@ -14103,6 +14170,7 @@ impl App {
             }
             Action::ShowDialog(mut dialog) => {
                 self.mini_queue_picker = false;
+                self.pending_playlist_folder = None;
                 if let Dialog::EditPlaylist { id, cover, .. } = &mut dialog
                     && let Some(request) = self.cover_uploads.get(id)
                 {
@@ -14132,6 +14200,9 @@ impl App {
                     self.intro_answered(jiff::Timestamp::now());
                 }
                 self.mini_queue_picker = false;
+                if !self.playlist_busy {
+                    self.pending_playlist_folder = None;
+                }
                 self.dialog = self.duplicate_prompts.pop_front();
             }
             Action::CloseAudioKeyBanner => {
@@ -14550,21 +14621,176 @@ impl App {
                 }
             }
             Action::PlayPrivateMusic(path) => {
-                if self.private_music.contains(&path) {
-                    self.stop_private_music();
-                    if self.believed_playing() {
-                        self.toggle_play();
+                self.private_queue.clear();
+                self.play_private_file(path);
+            }
+            Action::PlayPrivatePlaylist(playlist) => {
+                if let Some(files) = self.settings.local_playlists.get(&playlist) {
+                    self.private_queue = files
+                        .iter()
+                        .filter_map(|name| {
+                            self.private_music
+                                .iter()
+                                .find(|path| path.file_name() == Some(name.as_os_str()))
+                        })
+                        .filter(|path| !crate::private_music::is_video(path))
+                        .cloned()
+                        .collect();
+                    if let Some(next) = self.private_queue.pop_front() {
+                        self.play_private_file(next);
                     }
-                    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                    self.private_playing = Some((path.clone(), Arc::clone(&cancelled)));
-                    self.backend.send(Command::PlayPrivateMusic {
-                        path,
-                        cancelled,
-                        volume: self.settings.volume,
+                }
+            }
+            Action::StopPrivateMusic => {
+                self.private_queue.clear();
+                self.stop_private_music();
+            }
+            Action::SetLocalLibraryMode(enabled) => {
+                if enabled == self.settings.local_library_mode {
+                    return;
+                }
+                if enabled && self.believed_playing() {
+                    self.toggle_play();
+                }
+                self.settings.local_library_mode = enabled;
+                self.backend.set_local_library(
+                    enabled,
+                    self.restore_online_session,
+                    self.reachable,
+                );
+                self.mark_settings_dirty();
+                self.dialog = None;
+                self.stop_private_music();
+                self.private_queue.clear();
+                if enabled {
+                    if self.lyrics_fullscreen.is_some() {
+                        self.leave_lyrics_fullscreen(ctx);
+                    }
+                    self.focus_until = None;
+                    self.local_ready = false;
+                    self.show_mini_player = false;
+                    self.show_mini_queue = false;
+                    self.show_mini_lyrics = false;
+                    self.mini_queue_picker = false;
+                    crate::ui::mini_player::reset_panel_size(ctx);
+                    self.backend.send(Command::ListPrivateMusic);
+                } else {
+                    self.remote_poll_pending = false;
+                    if self.page() == &Page::PrivateMusic {
+                        self.open(Page::Home);
+                    }
+                    self.poll_remote(true);
+                    if self.settings.soloist_enabled && self.is_connected() {
+                        self.soloist_status = crate::soloist::Status::Starting;
+                        self.backend.send(Command::Soloist {
+                            enabled: true,
+                            key: Some(self.soloist_key.clone()).filter(|key| !key.is_empty()),
+                            prefs: self.soloist_prefs(),
+                        });
+                    }
+                }
+                ctx.request_repaint();
+            }
+            Action::SetGlassBackdrop(enabled) => {
+                if self.settings.glass_backdrop != enabled {
+                    self.settings.glass_backdrop = enabled;
+                    self.mark_settings_dirty();
+                    if cfg!(windows)
+                        && !self.settings.winamp_window
+                        && !self.window_hidden
+                        && !self.offline
+                    {
+                        self.switch_intent = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    ctx.request_repaint();
+                }
+            }
+            Action::ImportPrivateLink(url) => {
+                if self.settings.local_library_mode && !self.private_importing {
+                    self.private_importing = true;
+                    self.backend.send(Command::ImportPrivateLink(url));
+                }
+            }
+            Action::CreatePrivatePlaylist { name, folder } => {
+                let name = name.trim();
+                if !name.is_empty() && !self.settings.local_playlists.contains_key(name) {
+                    self.settings
+                        .local_playlists
+                        .insert(name.to_owned(), Vec::new());
+                    if let Some(members) = folder
+                        .and_then(|folder| self.settings.local_playlist_folders.get_mut(&folder))
+                    {
+                        members.insert(name.to_owned());
+                    }
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::CreatePrivateFolder(name) => {
+                let name = name.trim();
+                if !name.is_empty() && !self.settings.local_playlist_folders.contains_key(name) {
+                    self.settings
+                        .local_playlist_folders
+                        .insert(name.to_owned(), Default::default());
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::NewPlaylistInLibraryFolder(folder) => {
+                if self.settings.local_library_folders.contains_key(&folder)
+                    && self.is_connected()
+                    && !self.playlist_busy
+                {
+                    self.pending_playlist_folder = Some(folder);
+                    self.dialog = Some(Dialog::CreatePlaylist {
+                        name: String::new(),
+                        public: false,
+                        add_uris: Vec::new(),
                     });
                 }
             }
-            Action::StopPrivateMusic => self.stop_private_music(),
+            Action::MovePrivatePlaylist { playlist, folder } => {
+                if self.settings.local_playlists.contains_key(&playlist)
+                    && folder
+                        .as_ref()
+                        .is_none_or(|name| self.settings.local_playlist_folders.contains_key(name))
+                {
+                    for members in self.settings.local_playlist_folders.values_mut() {
+                        members.remove(&playlist);
+                    }
+                    if let Some(members) =
+                        folder.and_then(|name| self.settings.local_playlist_folders.get_mut(&name))
+                    {
+                        members.insert(playlist);
+                    }
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::AddPrivatePlaylistFile { playlist, path } => {
+                if self.private_music.contains(&path)
+                    && let Some(name) = path.file_name()
+                    && let Some(files) = self.settings.local_playlists.get_mut(&playlist)
+                {
+                    files.push(name.into());
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::RemovePrivatePlaylistFile { playlist, index } => {
+                if let Some(files) = self.settings.local_playlists.get_mut(&playlist)
+                    && index < files.len()
+                {
+                    files.remove(index);
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::MovePrivatePlaylistFileUp { playlist, index } => {
+                if let Some(files) = self.settings.local_playlists.get_mut(&playlist)
+                    && index > 0
+                    && index < files.len()
+                {
+                    files.swap(index - 1, index);
+                    self.mark_settings_dirty();
+                }
+            }
             Action::SetSleepTimer(duration) => {
                 self.sleep_until = duration.map(|duration| Instant::now() + duration);
                 if let Some(duration) = duration {

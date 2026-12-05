@@ -1755,11 +1755,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ).when(visualizers),
         pair_row(fastframe_theme::Base::Light),
         pair_row(fastframe_theme::Base::Dark),
+        RowText::new(
+            gettext(locale, "Glass backdrops"),
+            gettext(locale, "Use translucent panels and menus. On supported Windows versions, the main window uses Desktop Acrylic."),
+        ),
     ];
     if show_tab(SettingsTab::Appearance) && section_matches(&needle, &appearance, &appearance_rows)
     {
         any_visible = true;
         section(ui, &palette, &appearance, |ui| {
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[12],
+                |ui| {
+                    let label = gettext(locale, "Glass backdrops");
+                    let mut enabled = app.settings.glass_backdrop;
+                    if widgets::switch(ui, &palette, &label, &mut enabled).changed() {
+                        app.actions.push(Action::SetGlassBackdrop(enabled));
+                    }
+                },
+            );
             // Wide enough for the theme's two buttons side by side.
             let theme_buttons_width = theme::soft_button_width(ui, &theme_guide)
                 + theme::soft_button_width(ui, &themes_folder)

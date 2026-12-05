@@ -839,17 +839,73 @@ fn local_folder_filter(app: &mut App, ui: &mut egui::Ui) -> Option<String> {
     if app.settings.local_library_folders.is_empty() {
         return None;
     }
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .selectable_label(selected.is_none(), gettext(app.locale, "All playlists"))
-            .clicked()
-        {
-            selected = None;
+    if let Some(folder) = selected.clone() {
+        let members = &app.settings.local_library_folders[&folder];
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("‹")
+                .on_hover_text(gettext(app.locale, "All playlists"))
+                .clicked()
+            {
+                selected = None;
+            }
+            theme::text(ui, &folder, theme::semibold(15.0), app.palette.text);
+            if ui
+                .add_enabled(
+                    !app.playlist_busy && app.network_reachable,
+                    egui::Button::new("+ Create"),
+                )
+                .clicked()
+            {
+                app.actions
+                    .push(Action::NewPlaylistInLibraryFolder(folder.clone()));
+            }
+        });
+        if members.is_empty() {
+            let drop = ui
+                .scope(|ui| {
+                    super::widgets::empty_state(
+                        ui,
+                        &app.palette,
+                        Icon::Folder,
+                        "This folder is empty",
+                        "Drag a playlist here or create one.",
+                    );
+                    ui.add_space(20.0);
+                })
+                .response;
+            if let Some(entry) = drop.dnd_release_payload::<DragEntry>()
+                && entry.uri.starts_with("spotify:playlist:")
+            {
+                app.actions.push(Action::SetLibraryFolderMember {
+                    name: folder,
+                    uri: entry.uri.clone(),
+                    include: true,
+                });
+            }
         }
-        for name in app.settings.local_library_folders.keys() {
-            let response = ui.selectable_label(selected.as_ref() == Some(name), name);
+    } else {
+        for (name, members) in &app.settings.local_library_folders {
+            let response = super::local_library::folder_row(
+                ui,
+                &app.palette,
+                format!(
+                    "{name}\n{}",
+                    super::local_library::playlist_count(members.len())
+                ),
+                false,
+            );
             if response.clicked() {
                 selected = Some(name.clone());
+            }
+            if let Some(entry) = response.dnd_release_payload::<DragEntry>()
+                && entry.uri.starts_with("spotify:playlist:")
+            {
+                app.actions.push(Action::SetLibraryFolderMember {
+                    name: name.clone(),
+                    uri: entry.uri.clone(),
+                    include: true,
+                });
             }
             response.context_menu(|ui| {
                 if ui
@@ -861,7 +917,7 @@ fn local_folder_filter(app: &mut App, ui: &mut egui::Ui) -> Option<String> {
                 }
             });
         }
-    });
+    }
     ui.data_mut(|data| {
         if let Some(name) = &selected {
             data.insert_temp(id, name.clone());
@@ -1227,17 +1283,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     {
         app.actions.push(Action::OpenNotes);
     }
-    if nav_row(
-        ui,
-        &palette,
-        Icon::Music,
-        &gettext(locale, "On this device"),
-        page == Page::PrivateMusic,
-    )
-    .clicked()
-    {
-        app.actions.push(Action::Open(Page::PrivateMusic));
-    }
+    super::local_library::switcher(app, ui);
     ui.add_space(10.0);
     ui.painter().hline(
         ui.max_rect().x_range().shrink(4.0),
@@ -1745,7 +1791,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                                 Vec2::splat(16.0),
                             ),
                         );
-                        Icon::Library.image(palette.secondary, 20.0).paint_at(
+                        Icon::Folder.image(palette.secondary, 20.0).paint_at(
                             ui,
                             Rect::from_center_size(
                                 pos2(left + 30.0, rect.center().y),
@@ -2072,7 +2118,7 @@ fn library_grid(
                                 CornerRadius::same(6),
                                 palette.surface,
                             );
-                            Icon::Library
+                            Icon::Folder
                                 .image(palette.secondary, layout.card_width * 0.3)
                                 .paint_at(
                                     ui,

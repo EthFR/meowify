@@ -676,6 +676,17 @@ pub(crate) fn run() -> eframe::Result<()> {
         let options = native_options(false, mini, None, geometry);
         let options = profile_options(options, window_file.clone());
         #[cfg(windows)]
+        let glass = lease.peek(|app| app.settings.glass_backdrop && !app.settings.winamp_window);
+        #[cfg(windows)]
+        let options = if glass {
+            eframe::NativeOptions {
+                viewport: options.viewport.with_transparent(true),
+                ..options
+            }
+        } else {
+            options
+        };
+        #[cfg(windows)]
         let thumbbar_enabled = desktop_surfaces && options.viewport.taskbar != Some(false);
         #[cfg(target_os = "linux")]
         let hide_from_taskbar = options.viewport.taskbar == Some(false);
@@ -701,6 +712,14 @@ pub(crate) fn run() -> eframe::Result<()> {
                 }
             }
             let mut app = lease.take(&cc.egui_ctx);
+            #[cfg(windows)]
+            {
+                use raw_window_handle::HasWindowHandle;
+                app.glass_backdrop_active = glass
+                    && cc
+                        .window_handle()
+                        .is_ok_and(spotifast::window::enable_glass_backdrop);
+            }
             // Built once per window, before the first frame; the
             // handler wakes the loop so a menu pick is not held until
             // the next repaint.
@@ -1624,8 +1643,10 @@ impl eframe::App for Shell {
     /// The mini player's window is see-through where the skin leaves it
     /// out; the big window paints itself over eframe's own ground.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.app.settings.winamp_window {
+        if self.app.settings.winamp_window || self.app.glass_backdrop_active {
             [0.0; 4]
+        } else if self.app.settings.glass_backdrop {
+            self.app.palette.window.to_normalized_gamma_f32()
         } else {
             egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32()
         }
