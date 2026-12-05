@@ -31,9 +31,11 @@ without switching to the page's collection. The queue then reflects the new
 play order.
 
 Selecting **Smart Shuffle** turns on shuffle and offers a suggestion with
-the first song, then after every three context songs. Spotifast prefers radio
-on the built-in player and can fall back to your Top Songs or songs by the
-current artist. It looks for a track outside the known playlist and queue.
+the first song, then after every three context songs. Spotifast uses Liked
+Songs to choose a radio seed on the built-in player or an artist on other
+devices. It falls back to the current track, Top Songs, or an artist search
+when needed. It skips tracks already known to be liked, in the playlist, or
+in the queue.
 Adding a song to the built-in player's manual queue withdraws the
 waiting suggestion so your songs play first. Turning shuffle off withdraws
 a waiting suggestion from the built-in player and lets the current song

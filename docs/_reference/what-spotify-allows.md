@@ -240,8 +240,8 @@ The Web API and librespot do not provide these features:
 - **Editing playlist folders.** librespot can only read them.
 - **Spotify's Smart Shuffle, Jam, Blend, and similar Spotify features.**
   Spotify generates these for its own clients. Spotifast offers its own
-  Smart Shuffle using Spotify radio on the built-in player or recent Top
-  Songs on Soloist and other Connect devices.
+  Smart Shuffle uses Liked Songs to seed Spotify radio on the built-in player
+  and find artist matches on Soloist and other Connect devices.
   A Blend that a Spotify app already made opens like any playlist, with
   who added each song, but Spotifast cannot start or manage one.
 - **Spotify DJ.** Its special playlist context does not expose playable tracks

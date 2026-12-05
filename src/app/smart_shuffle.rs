@@ -2,6 +2,8 @@
 
 use std::collections::VecDeque;
 
+use rand::seq::IteratorRandom as _;
+
 use super::*;
 
 const SONGS_BETWEEN_SUGGESTIONS: u8 = 3;
@@ -60,6 +62,9 @@ impl App {
             }
             self.smart_shuffle.target = Some(target);
             self.clear_smart_shuffle_context();
+            if self.library.liked.items.is_empty() {
+                self.ensure_liked_songs();
+            }
             if let Some(now) = self.now_playing_live() {
                 self.smart_shuffle_track_started(&now, false);
             }
@@ -116,20 +121,65 @@ impl App {
         if !self.smart_shuffle_can_suggest(now) || self.smart_shuffle.requested.is_some() {
             return;
         }
-        if !now.local || !self.local.connected || util::station_uri(&now.uri).is_none() {
+        let favorite = self.smart_shuffle_favorite(now);
+        if !now.local {
+            if let Some(artist) = favorite
+                .and_then(|track| track.artists.first())
+                .map(|artist| artist.name.clone())
+                && self.request_smart_shuffle_artist(now, &artist)
+            {
+                return;
+            }
             self.smart_shuffle_top_tracks_ready();
             return;
         }
-        self.smart_shuffle.requested = Some(now.uri.clone());
-        self.load_radio(&now.uri);
+        let seed = favorite.map_or(now.uri.as_str(), |track| track.uri.as_str());
+        if !self.local.connected || util::station_uri(seed).is_none() {
+            self.smart_shuffle_top_tracks_ready();
+            return;
+        }
+        let seed = seed.to_owned();
+        self.smart_shuffle.requested = Some(seed.clone());
+        self.load_radio(&seed);
         // An earlier visit or a previous cycle may already have the radio.
         if self
             .radio_pages
-            .get(&now.uri)
+            .get(&seed)
             .is_some_and(|page| page.songs.get().is_some())
         {
-            self.smart_shuffle_radio_ready(&now.uri);
+            self.smart_shuffle_radio_ready(&seed);
         }
+    }
+
+    fn smart_shuffle_favorite(&self, now: &NowPlaying) -> Option<&Track> {
+        let favorites = self
+            .library
+            .liked
+            .items
+            .iter()
+            .map(|saved| &saved.track)
+            .filter(|track| {
+                track.uri != now.uri
+                    && track.uri.starts_with("spotify:track:")
+                    && !track.is_local
+                    && track.is_playable != Some(false)
+            });
+        // Prefer a favorite with an artist from the current song so discoveries
+        // fit both the current playlist and the listener's taste.
+        favorites
+            .clone()
+            .filter(|track| {
+                track.artists.iter().any(|artist| {
+                    now.artists
+                        .iter()
+                        .any(|current| match (&artist.id, &current.id) {
+                            (Some(left), Some(right)) => left == right,
+                            _ => !artist.name.is_empty() && artist.name == current.name,
+                        })
+                })
+            })
+            .choose(&mut rand::rng())
+            .or_else(|| favorites.choose(&mut rand::rng()))
     }
 
     pub(super) fn smart_shuffle_radio_ready(&mut self, seed: &str) {
@@ -170,7 +220,10 @@ impl App {
         let Some(now) = self.now_playing_live() else {
             return;
         };
-        if !self.smart_shuffle_can_suggest(&now) || self.smart_shuffle.requested.is_some() {
+        if !self.smart_shuffle_can_suggest(&now)
+            || self.smart_shuffle.requested.is_some()
+            || self.smart_shuffle.search.is_some()
+        {
             return;
         }
         let candidate = [self.home.top_tracks.get(), self.playlist_suggestions.get()]
@@ -185,21 +238,26 @@ impl App {
         if matches!(self.playlist_suggestions, Loadable::NotLoaded) {
             self.playlist_suggestions = Loadable::Loading;
             self.backend.api(ApiRequest::PlaylistSuggestions);
-        } else if self.smart_shuffle.search.is_none()
-            && self.smart_shuffle.searched.as_deref() != Some(now.uri.as_str())
-            && let Some(artist) = now
-                .artists
-                .first()
-                .map(|artist| artist.name.replace('"', ""))
-            && !artist.trim().is_empty()
-        {
-            self.load_generation = self.load_generation.wrapping_add(1);
-            let serial = self.load_generation;
-            self.smart_shuffle.search = Some(serial);
-            self.smart_shuffle.searched = Some(now.uri);
-            self.backend
-                .api(ApiRequest::SmartShuffleTracks { serial, artist });
+        } else if let Some(artist) = now.artists.first() {
+            self.request_smart_shuffle_artist(&now, &artist.name);
         }
+    }
+
+    fn request_smart_shuffle_artist(&mut self, now: &NowPlaying, artist: &str) -> bool {
+        let artist = artist.replace('"', "");
+        if artist.trim().is_empty()
+            || self.smart_shuffle.search.is_some()
+            || self.smart_shuffle.searched.as_deref() == Some(now.uri.as_str())
+        {
+            return false;
+        }
+        self.load_generation = self.load_generation.wrapping_add(1);
+        let serial = self.load_generation;
+        self.smart_shuffle.search = Some(serial);
+        self.smart_shuffle.searched = Some(now.uri.clone());
+        self.backend
+            .api(ApiRequest::SmartShuffleTracks { serial, artist });
+        true
     }
 
     pub(super) fn smart_shuffle_search_ready(&mut self, serial: u64, tracks: Vec<Track>) {
@@ -210,14 +268,17 @@ impl App {
         let Some(now) = self.now_playing_live() else {
             return;
         };
-        if self.smart_shuffle_can_suggest(&now)
-            && self.smart_shuffle.requested.is_none()
-            && self.smart_shuffle.searched.as_deref() == Some(now.uri.as_str())
+        if !self.smart_shuffle_can_suggest(&now) || self.smart_shuffle.requested.is_some() {
+            return;
+        }
+        if self.smart_shuffle.searched.as_deref() == Some(now.uri.as_str())
             && let Some(track) = self
                 .smart_shuffle_suggestion(&tracks, &now.uri, &now.uri)
                 .cloned()
         {
             self.enqueue_smart_shuffle(track, now.local);
+        } else {
+            self.smart_shuffle_top_tracks_ready();
         }
     }
 
@@ -251,6 +312,13 @@ impl App {
             .collect();
         excluded.insert(seed);
         excluded.insert(current);
+        excluded.extend(
+            self.library
+                .liked
+                .items
+                .iter()
+                .map(|saved| saved.track.uri.as_str()),
+        );
         if let Some(queue) = self.queue.get() {
             excluded.extend(queue.queue.iter().map(PlayableItem::uri));
         }
@@ -271,12 +339,20 @@ impl App {
                     .map(PlayableItem::uri),
             );
         }
-        radio_suggestion(tracks, &excluded)
+        radio_suggestion(
+            tracks
+                .iter()
+                .filter(|track| self.is_saved(&track.uri) != Some(true)),
+            &excluded,
+        )
     }
 }
 
-fn radio_suggestion<'a>(tracks: &'a [Track], excluded: &HashSet<&str>) -> Option<&'a Track> {
-    tracks.iter().find(|track| {
+fn radio_suggestion<'a>(
+    mut tracks: impl Iterator<Item = &'a Track>,
+    excluded: &HashSet<&str>,
+) -> Option<&'a Track> {
+    tracks.find(|track| {
         track.uri.starts_with("spotify:track:")
             && !track.is_local
             && track.is_playable != Some(false)
@@ -303,7 +379,7 @@ mod tests {
         ];
         let excluded = HashSet::from(["spotify:track:recent", "spotify:track:in-playlist"]);
         assert_eq!(
-            radio_suggestion(&tracks, &excluded).map(|track| track.uri.as_str()),
+            radio_suggestion(tracks.iter(), &excluded).map(|track| track.uri.as_str()),
             Some("spotify:track:suggested"),
         );
     }

@@ -16530,6 +16530,43 @@ mod tests {
     };
 
     #[test]
+    fn smart_shuffle_favorite_seeds_radio_but_already_liked_tracks_are_not_suggestions() {
+        let mut app = test_app("smart-shuffle-favorite-seed");
+        let track = |id: &str| Track {
+            uri: format!("spotify:track:{id}"),
+            ..Track::default()
+        };
+        let favorite = track("favorite");
+        let discovery = track("discovery");
+        app.library
+            .liked
+            .items
+            .push(crate::api::models::SavedTrack {
+                track: favorite.clone(),
+                ..Default::default()
+            });
+        app.local_ready = true;
+        app.local.connected = true;
+        app.local.playback = Playback::Playing;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: track("current").uri,
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        let radio = app.radio_pages.entry(favorite.uri.clone()).or_default();
+        radio.songs = Loadable::Loaded(vec![favorite, discovery.clone()]);
+        app.toggle_smart_shuffle();
+        assert_eq!(
+            app.backend.take_player_commands(),
+            [
+                PlayerCommand::Shuffle(true),
+                PlayerCommand::AddToQueue(discovery.uri),
+            ]
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn smart_shuffle_queues_a_suggestion_on_the_first_song_and_yields_to_manual_adds() {
         let mut app = test_app("smart-shuffle-queue");
         app.local_ready = true;
@@ -16584,6 +16621,7 @@ mod tests {
         crate::demo::populate(&mut app);
         app.local_ready = false;
         app.manual_queue.clear();
+        app.library.liked.items.clear();
         let Target::Remote(Some(device)) = app.target() else {
             panic!("missing demo Connect device");
         };
@@ -16609,6 +16647,7 @@ mod tests {
         crate::demo::populate(&mut app);
         app.local_ready = false;
         app.manual_queue.clear();
+        app.library.liked.items.clear();
         let current = app.now_playing_live().unwrap();
         app.home.top_tracks = Loadable::Loaded(vec![Track {
             uri: current.uri,
