@@ -17,6 +17,34 @@ const KINDS: [&str; 7] = [
     "prerelease",
 ];
 
+/// Keep Jam invitations in Spotify's own browser or app flow.
+pub(crate) fn jam_invitation(input: &str) -> Option<reqwest::Url> {
+    let url = reqwest::Url::parse(input.trim()).ok()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+    let code = match url.host_str()? {
+        "open.spotify.com" => url.path().strip_prefix("/socialsession/")?,
+        "spotify.link" => url.path().strip_prefix('/')?,
+        _ => return None,
+    };
+    (!code.is_empty() && code.bytes().all(|byte| byte.is_ascii_alphanumeric())).then_some(url)
+}
+
+#[cfg(test)]
+#[test]
+fn jam_invitation_accepts_spotify_links_without_accepting_arbitrary_urls() {
+    assert!(jam_invitation("https://open.spotify.com/socialsession/ABC123?si=demo").is_some());
+    assert!(jam_invitation("https://spotify.link/abc123").is_some());
+    assert!(jam_invitation("https://open.spotify.com/track/abc123").is_none());
+    assert!(jam_invitation("https://spotify.link@elsewhere.example/abc123").is_none());
+    assert!(jam_invitation("http://spotify.link/abc123").is_none());
+}
+
 /// The canonical form of a context URI Spotify reports as playing.
 /// Personalized playlists report their context with the owner embedded,
 /// `spotify:user:NAME:playlist:ID`, while the app's models hold the plain

@@ -503,6 +503,13 @@ transport to send it to NVIDIA NIM. It searches the Spotify catalogue for each
 suggested song, then creates a private playlist and adds the matched tracks
 in the suggested order. An empty set of matches leaves the library as it is.
 
+Spotifast makes a playlist using authorized Spotify Web API access. It searches
+at most two Spotify matches concurrently and stops if the authorized grant
+cannot complete the operation. The Web API client keeps the server’s
+`Retry-After` cooldown even when it returns a rate-limit message immediately.
+Spotify browser sessions stay in the browser. This build removes the previous
+browser cookie from Spotifast’s credential store on startup.
+
 ## Playlist cover uploads
 
 Since 0.9.0, **Edit details → Change cover** opens the native file

@@ -1,6 +1,6 @@
 //! The left panel: navigation and Your Library.
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Vec2, pos2, vec2};
+use egui::{Align, Align2, CornerRadius, Frame, Layout, Margin, Rect, Sense, Vec2, pos2, vec2};
 
 use crate::api::models::pick_image;
 use crate::app::App;
@@ -726,6 +726,152 @@ fn paint_expanded_art(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
 /// playlists the account does not own and folders left empty, with counts
 /// reflecting the visible rows. Text search stays flat so matches in
 /// collapsed folders remain reachable. Liked Songs belongs to the account.
+fn create_menu(app: &mut App, ui: &mut egui::Ui) {
+    let locale = app.locale;
+    let palette = app.palette;
+    ui.set_width(312.0_f32.min(ui.ctx().content_rect().width() - 24.0));
+    let options = [
+        (
+            Icon::Music,
+            "Playlist",
+            "Create a playlist for songs and episodes",
+            Dialog::CreatePlaylist {
+                name: String::new(),
+                public: false,
+                add_uris: Vec::new(),
+            },
+        ),
+        (
+            Icon::AudioLines,
+            "Mixed playlist",
+            "Create a playlist and open Mix controls",
+            Dialog::CreateMixedPlaylist {
+                name: String::new(),
+            },
+        ),
+        (
+            Icon::Sparkles,
+            "Prompted playlist",
+            "Make a playlist from a written prompt",
+            Dialog::CreateAiPlaylist {
+                prompt: String::new(),
+                generating: false,
+                error: None,
+            },
+        ),
+        (
+            Icon::Shuffle,
+            "Blend",
+            "Combine two playlists from your Library",
+            Dialog::BlendPlaylists {
+                name: String::new(),
+                first: String::new(),
+                second: String::new(),
+            },
+        ),
+        (
+            Icon::Library,
+            "Folder",
+            "Organize playlists locally in Spotifast",
+            Dialog::CreateLibraryFolder {
+                name: String::new(),
+            },
+        ),
+        (
+            Icon::Users,
+            "Jam",
+            "See Jam availability in Spotifast",
+            Dialog::JamUnavailable,
+        ),
+    ];
+    for (index, (icon, title, description, dialog)) in options.into_iter().enumerate() {
+        if index == 4 {
+            super::widgets::menu_separator(ui, &palette);
+        }
+        let title = gettext(locale, title);
+        let description = gettext(locale, description);
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title.as_ref())
+        });
+        if response.hovered() || response.has_focus() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(9), palette.surface_hover);
+        }
+        let icon_center = pos2(rect.left() + 25.0, rect.center().y);
+        ui.painter()
+            .circle_filled(icon_center, 16.0, palette.surface);
+        icon.image(palette.accent, 17.0)
+            .paint_at(ui, Rect::from_center_size(icon_center, Vec2::splat(17.0)));
+        let left = rect.left() + 50.0;
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.text(
+            pos2(left, rect.top() + 8.0),
+            Align2::LEFT_TOP,
+            &*title,
+            theme::semibold(14.0),
+            palette.text,
+        );
+        let description = painter.layout(
+            description.into_owned(),
+            theme::regular(12.0),
+            palette.secondary,
+            (rect.right() - left - 6.0).max(0.0),
+        );
+        painter.galley(
+            pos2(left, rect.top() + 26.0),
+            description,
+            palette.secondary,
+        );
+        if response.clicked() {
+            app.actions.push(Action::ShowDialog(dialog));
+            ui.close();
+        }
+    }
+}
+
+fn local_folder_filter(app: &mut App, ui: &mut egui::Ui) -> Option<String> {
+    let id = egui::Id::new("active-local-library-folder");
+    let mut selected = ui
+        .data(|data| data.get_temp::<String>(id))
+        .filter(|name| app.settings.local_library_folders.contains_key(name));
+    if app.settings.local_library_folders.is_empty() {
+        return None;
+    }
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(selected.is_none(), gettext(app.locale, "All playlists"))
+            .clicked()
+        {
+            selected = None;
+        }
+        for name in app.settings.local_library_folders.keys() {
+            let response = ui.selectable_label(selected.as_ref() == Some(name), name);
+            if response.clicked() {
+                selected = Some(name.clone());
+            }
+            response.context_menu(|ui| {
+                if ui
+                    .button(gettext(app.locale, "Delete Library folder"))
+                    .clicked()
+                {
+                    app.actions.push(Action::DeleteLibraryFolder(name.clone()));
+                    ui.close();
+                }
+            });
+        }
+    });
+    ui.data_mut(|data| {
+        if let Some(name) = &selected {
+            data.insert_temp(id, name.clone());
+        } else {
+            data.remove::<String>(id);
+        }
+    });
+    selected
+}
+
 fn playlist_rows(app: &App, sort: LibrarySort, needle: &str, entries: &mut Vec<Entry>) {
     let liked = liked_entry(app);
     if needle.is_empty() || liked.name.to_lowercase().contains(needle) {
@@ -1047,6 +1193,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let page = app.page().clone();
     let locale = app.locale;
     ui.add_space(4.0);
+    super::sidebar_media_title(app, ui);
     if nav_row(
         ui,
         &palette,
@@ -1079,6 +1226,17 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     .clicked()
     {
         app.actions.push(Action::OpenNotes);
+    }
+    if nav_row(
+        ui,
+        &palette,
+        Icon::Music,
+        &gettext(locale, "On this device"),
+        page == Page::PrivateMusic,
+    )
+    .clicked()
+    {
+        app.actions.push(Action::Open(Page::PrivateMusic));
     }
     ui.add_space(10.0);
     ui.painter().hline(
@@ -1140,34 +1298,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             );
             egui::Popup::menu(&create)
                 .frame(super::widgets::menu_frame(&palette))
-                .show(|ui| {
-                    ui.set_width(208.0);
-                    if super::widgets::menu_item(
-                        ui,
-                        &palette,
-                        Some(Icon::Plus),
-                        &gettext(locale, "New playlist"),
-                    ) {
-                        app.actions.push(Action::ShowDialog(Dialog::CreatePlaylist {
-                            name: String::new(),
-                            public: false,
-                            add_uris: Vec::new(),
-                        }));
-                    }
-                    if super::widgets::menu_item(
-                        ui,
-                        &palette,
-                        Some(Icon::Sparkles),
-                        &gettext(locale, "AI playlist"),
-                    ) {
-                        app.actions
-                            .push(Action::ShowDialog(Dialog::CreateAiPlaylist {
-                                prompt: String::new(),
-                                generating: false,
-                                error: None,
-                            }));
-                    }
-                });
+                .show(|ui| create_menu(app, ui));
             if theme::icon_button(
                 ui,
                 Icon::Search,
@@ -1303,7 +1434,21 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let mut more_page: Option<Page> = None;
     match filter {
         Filter::Playlists => {
-            playlist_rows(app, sort, &needle, &mut entries);
+            let local = local_folder_filter(app, ui);
+            playlist_rows(
+                app,
+                if local.is_some() {
+                    LibrarySort::RecentlyAdded
+                } else {
+                    sort
+                },
+                &needle,
+                &mut entries,
+            );
+            if let Some(name) = local {
+                let members = &app.settings.local_library_folders[&name];
+                entries.retain(|entry| members.contains(&entry.uri));
+            }
             match &app.library.playlists {
                 Loadable::Loaded(_) => {}
                 Loadable::Loading | Loadable::NotLoaded => loading = true,

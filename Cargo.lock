@@ -5578,6 +5578,7 @@ checksum = "e40ecf59e742e03336be6a3d53755e789fd05a059fa22dfa0ed624722319e183"
 dependencies = [
  "dasp_sample",
  "num-rational",
+ "symphonia",
 ]
 
 [[package]]

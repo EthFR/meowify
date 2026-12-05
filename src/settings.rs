@@ -258,9 +258,53 @@ impl SlowAppBanner {
     pub const MAX_DISMISSALS: u8 = 3;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NowPlayingWidget {
+    Video,
+    Lyrics,
+    Artist,
+    Queue,
+    Album,
+    Jam,
+    Mix,
+}
+
+impl NowPlayingWidget {
+    pub const ALL: [Self; 7] = [
+        Self::Video,
+        Self::Lyrics,
+        Self::Artist,
+        Self::Queue,
+        Self::Album,
+        Self::Jam,
+        Self::Mix,
+    ];
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NowPlayingWidgetWeight {
+    pub widget: NowPlayingWidget,
+    pub weight: u8,
+}
+
+pub const TIMER_MINUTES: std::ops::RangeInclusive<u32> = 1..=240;
+
+pub type SongFolders = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub focus_minutes: u32,
+    pub sleep_minutes: u32,
+    pub now_playing_widgets: Vec<NowPlayingWidgetWeight>,
+    pub extensions: Vec<crate::extensions::Extension>,
+    /// Folder names and song URIs, by playlist ID. These are local labels.
+    pub playlist_song_folders: std::collections::BTreeMap<String, SongFolders>,
+    pub local_library_folders: SongFolders,
+    /// Tracks excluded from this app's Smart Shuffle suggestions.
+    pub smart_shuffle_excluded: std::collections::BTreeSet<String>,
     /// Run the optional, separately downloaded Spotify Soloist player.
     pub soloist_enabled: bool,
     /// Soloist's audio quality: `None` leaves Spotify's default, or 2 to 5
@@ -501,6 +545,17 @@ impl Default for Settings {
     /// settings files, including an inactive playlist ownership filter.
     fn default() -> Self {
         Self {
+            focus_minutes: 25,
+            sleep_minutes: 30,
+            extensions: Vec::new(),
+            playlist_song_folders: Default::default(),
+            local_library_folders: Default::default(),
+            now_playing_widgets: NowPlayingWidget::ALL[..4]
+                .iter()
+                .zip([80, 70, 60, 50])
+                .map(|(&widget, weight)| NowPlayingWidgetWeight { widget, weight })
+                .collect(),
+            smart_shuffle_excluded: Default::default(),
             soloist_enabled: false,
             soloist_quality: None,
             soloist_normalize: true,

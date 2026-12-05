@@ -1990,6 +1990,7 @@ fn add_songs_dialog(app: &mut App, playlist: &Playlist) {
     app.actions
         .push(Action::ShowDialog(Dialog::AddPlaylistSongs {
             playlist_id: playlist.id.clone(),
+            import_link: false,
             query: String::new(),
             request: None,
             results: Loadable::NotLoaded,
@@ -2013,6 +2014,141 @@ fn playlist_mix(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist, label: &s
             name: playlist.name.clone(),
         });
     }
+}
+
+fn playlist_transfer_buttons(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist) {
+    for (label, icon, duplicate) in [
+        ("Download playlist file", Icon::Download, false),
+        ("Duplicate playlist", Icon::Copy, true),
+    ] {
+        if duplicate && !app.network_reachable {
+            continue;
+        }
+        let clicked = ui
+            .add_enabled_ui(!app.playlist_transfer_busy, |ui| {
+                theme::soft_button(
+                    ui,
+                    &app.palette,
+                    Some(icon),
+                    &gettext(app.locale, label),
+                    false,
+                )
+            })
+            .inner
+            .clicked();
+        if clicked {
+            app.actions.push(Action::TransferPlaylist {
+                id: playlist.id.clone(),
+                name: playlist.name.clone(),
+                duplicate,
+            });
+        }
+    }
+}
+
+fn song_folder_bar(app: &mut App, ui: &mut egui::Ui, playlist: &str, selected: Option<&str>) {
+    let locale = app.locale;
+    let selection = egui::Id::new("playlist-song-folder").with(playlist);
+    let folders: Vec<_> = app
+        .settings
+        .playlist_song_folders
+        .get(playlist)
+        .into_iter()
+        .flat_map(|folders| folders.keys().cloned())
+        .collect();
+    if folders.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        if !folders.is_empty()
+            && ui
+                .selectable_label(selected.is_none(), gettext(locale, "All songs"))
+                .clicked()
+        {
+            ui.data_mut(|data| data.remove::<String>(selection));
+        }
+        for folder in folders {
+            let label = ui.selectable_label(selected == Some(folder.as_str()), &folder);
+            if label.clicked() {
+                ui.data_mut(|data| data.insert_temp(selection, folder.clone()));
+                app.actions
+                    .push(Action::LoadMore(Page::Playlist(playlist.into())));
+            }
+            label.context_menu(|ui| {
+                if ui.button(gettext(locale, "Delete song folder")).clicked() {
+                    app.actions.push(Action::DeleteSongFolder {
+                        playlist: playlist.into(),
+                        name: folder.clone(),
+                    });
+                    if selected == Some(folder.as_str()) {
+                        ui.data_mut(|data| data.remove::<String>(selection));
+                    }
+                    ui.close();
+                }
+            });
+        }
+        ui.menu_button(gettext(locale, "New song folder"), |ui| {
+            new_song_folder(app, ui, playlist);
+        });
+    });
+    ui.add_space(8.0);
+}
+
+pub(super) fn new_song_folder(app: &mut App, ui: &mut egui::Ui, playlist: &str) {
+    let locale = app.locale;
+    let draft = ui.make_persistent_id(("new-song-folder", playlist));
+    let mut name = ui
+        .data(|data| data.get_temp::<String>(draft))
+        .unwrap_or_default();
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut name)
+            .id(draft)
+            .hint_text(gettext(locale, "Folder name"))
+            .char_limit(80),
+    );
+    let entered = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    let create = ui
+        .add_enabled(
+            !name.trim().is_empty(),
+            egui::Button::new(gettext(locale, "Create folder")),
+        )
+        .clicked();
+    if (create || entered) && !name.trim().is_empty() {
+        app.actions.push(Action::CreateSongFolder {
+            playlist: playlist.into(),
+            name: std::mem::take(&mut name),
+        });
+        ui.close();
+    }
+    ui.data_mut(|data| data.insert_temp(draft, name));
+}
+
+fn song_folder_rows(
+    ui: &egui::Ui,
+    playlist: &str,
+    items: &Arc<Vec<TableItem>>,
+    members: &std::collections::BTreeSet<String>,
+    revision: u64,
+) -> Arc<Vec<TableItem>> {
+    type CachedRows = (Arc<Vec<TableItem>>, u64, Arc<Vec<TableItem>>);
+    let key = egui::Id::new("song-folder-rows").with(playlist);
+    if let Some((source, stored_revision, rows)) = ui.data(|data| data.get_temp::<CachedRows>(key))
+        && stored_revision == revision
+        && Arc::ptr_eq(&source, items)
+    {
+        return rows;
+    }
+    let rows = Arc::new(
+        items
+            .iter()
+            .filter(|row| members.contains(row.0.uri()))
+            .cloned()
+            .collect(),
+    );
+    ui.data_mut(|data| {
+        data.insert_temp::<CachedRows>(key, (Arc::clone(items), revision, Arc::clone(&rows)))
+    });
+    rows
 }
 
 pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
@@ -2103,6 +2239,32 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             playlist_hero(app, ui, playlist, images, byline, collaborative);
             let owned = playlist.owned_by(&user_id);
             let saved = app.is_saved(&playlist.uri).unwrap_or(false);
+            let selection = egui::Id::new("playlist-song-folder").with(id);
+            let active_folder = ui
+                .data(|data| data.get_temp::<String>(selection))
+                .filter(|name| {
+                    app.settings
+                        .playlist_song_folders
+                        .get(id)
+                        .is_some_and(|folders| folders.contains_key(name))
+                });
+            let (items, items_revision) = if let Some(folder) = &active_folder {
+                let revision =
+                    egui::Id::new((items_revision, folder, app.song_folders_revision)).value();
+                (
+                    song_folder_rows(
+                        ui,
+                        id,
+                        &items,
+                        &app.settings.playlist_song_folders[id][folder],
+                        revision,
+                    ),
+                    revision,
+                )
+            } else {
+                (items, items_revision)
+            };
+            let plays_shown_rows = hides || active_folder.is_some();
             let needle = page.filter.trim().to_lowercase();
             let sort = app
                 .table_sorts
@@ -2116,7 +2278,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 ViewOptions {
                     needle: &needle,
                     sort,
-                    plays_shown_rows: hides,
+                    plays_shown_rows,
                 },
                 items_revision,
             );
@@ -2128,13 +2290,17 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             };
             let mut actions =
                 playlist_actions(app.locale, playlist, owned, saved, view_play, reload_action);
-            actions.plays_shown_rows = hides;
+            actions.plays_shown_rows = plays_shown_rows;
             if !app.network_reachable {
                 disabled_actions_row(app, ui, actions, Some(&mut page.filter));
             } else {
                 actions_row(app, ui, actions, Some(&mut page.filter));
             }
-            if page.items.base_offset > 0 && !page.filter.trim().is_empty() {
+            if (page.items.base_offset > 0 && !page.filter.trim().is_empty())
+                || (active_folder.is_some()
+                    && page.items.error.is_none()
+                    && page.items.can_load_more())
+            {
                 app.actions
                     .push(Action::LoadMore(Page::Playlist(id.to_string())));
             }
@@ -2170,47 +2336,72 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                         playlist_dialog(app, playlist);
                     }
                     playlist_mix(app, ui, playlist, &gettext(locale, "Mix"));
+                    playlist_transfer_buttons(app, ui, playlist);
                 });
                 ui.add_space(8.0);
             }
-            let empty_editable =
-                (editable.is_some() && count == 0 && page.items.is_complete()).then_some(playlist);
-            table_with_empty_playlist(
-                app,
-                ui,
-                Table {
-                    items: &items,
-                    row_offset: page.items.base_offset,
-                    pagination: Some(TablePagination {
-                        total: page.items.total.unwrap_or(count),
-                        loaded_count: page.items.items.len(),
-                        positions: Some(&positions),
-                    }),
-                    context: RowContext::Context {
-                        uri: playlist.uri.clone(),
-                        editable_playlist: editable,
+            if !app.network_reachable && page.items.is_complete() {
+                playlist_transfer_buttons(app, ui, playlist);
+            }
+            song_folder_bar(app, ui, id, active_folder.as_deref());
+            let empty_editable = (active_folder.is_none()
+                && editable.is_some()
+                && count == 0
+                && page.items.is_complete())
+            .then_some(playlist);
+            if active_folder.is_some() && items.is_empty() && page.items.is_complete() {
+                widgets::empty_state(
+                    ui,
+                    &app.palette,
+                    Icon::Music,
+                    &gettext(app.locale, "No songs in this folder"),
+                    &gettext(
+                        app.locale,
+                        "Right-click a song in All songs to add it here.",
+                    ),
+                );
+            } else {
+                table_with_empty_playlist(
+                    app,
+                    ui,
+                    Table {
+                        items: &items,
+                        row_offset: page.items.base_offset,
+                        pagination: active_folder.is_none().then_some(TablePagination {
+                            total: page.items.total.unwrap_or(count),
+                            loaded_count: page.items.items.len(),
+                            positions: Some(&positions),
+                        }),
+                        context: RowContext::Context {
+                            uri: playlist.uri.clone(),
+                            editable_playlist: if active_folder.is_some() {
+                                None
+                            } else {
+                                editable
+                            },
+                        },
+                        show_album: true,
+                        show_cover: true,
+                        // Spotify's own mixes carry no dates, or only the epoch
+                        // it stamps on dates it never recorded: no column for them.
+                        show_added: items.iter().any(|(_, added_at, _)| {
+                            added_at
+                                .as_deref()
+                                .is_some_and(|a| !a.starts_with("1970-01-01"))
+                        }),
+                        show_added_by: made_together,
+                        show_plays: false,
+                        page: Page::Playlist(id.to_string()),
+                        loading: page.items.loading,
+                        error: page.items.error.as_deref(),
+                        can_load_more: page.items.can_load_more(),
+                        filter: &page.filter,
+                        items_revision,
+                        plays_shown_rows,
                     },
-                    show_album: true,
-                    show_cover: true,
-                    // Spotify's own mixes carry no dates, or only the epoch
-                    // it stamps on dates it never recorded: no column for them.
-                    show_added: items.iter().any(|(_, added_at, _)| {
-                        added_at
-                            .as_deref()
-                            .is_some_and(|a| !a.starts_with("1970-01-01"))
-                    }),
-                    show_added_by: made_together,
-                    show_plays: false,
-                    page: Page::Playlist(id.to_string()),
-                    loading: page.items.loading,
-                    error: page.items.error.as_deref(),
-                    can_load_more: page.items.can_load_more(),
-                    filter: &page.filter,
-                    items_revision,
-                    plays_shown_rows: hides,
-                },
-                empty_editable,
-            );
+                    empty_editable,
+                );
+            }
             ui.add_space(10.0);
             playlist_mix(app, ui, playlist, &gettext(app.locale, "Mix settings"));
         }

@@ -153,7 +153,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, connecting: bool) {
                 // Translators: {version} is the app's version number, such as 1.2.0.
                 gettext(
                     app.locale,
-                    "Spotifast {version} • not affiliated with Spotify",
+                    "Meowify {version} • not affiliated with Spotify",
                 )
                 .replace("{version}", env!("CARGO_PKG_VERSION")),
                 theme::regular(11.5),
@@ -209,7 +209,7 @@ fn sign_in_column(app: &mut App, ui: &mut egui::Ui, connecting: bool, beside: Op
     ui.add_space(6.0);
     theme::text(
         ui,
-        "Spotifast",
+        "Meowify",
         theme::bold(if steps { 26.0 } else { 30.0 }),
         palette.text,
     );

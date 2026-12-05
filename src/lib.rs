@@ -18,6 +18,7 @@ pub mod device_history;
 mod discord;
 pub mod emoji;
 pub mod eq;
+pub mod extensions;
 pub mod history;
 pub mod http;
 #[cfg(target_os = "linux")]
@@ -49,8 +50,10 @@ pub mod opener;
 pub mod paths;
 pub mod player;
 pub mod playlist_cover;
+mod playlist_transfer;
 pub mod power;
 pub mod prerelease;
+mod private_music;
 pub mod resample;
 pub mod session_reads;
 pub mod settings;

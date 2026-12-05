@@ -1,0 +1,11 @@
+{
+  "sdk_version": 1,
+  "id": "example.focus-desk",
+  "name": "Focus Desk",
+  "focus_minutes": 45,
+  "now_playing": [
+    { "widget": "queue", "weight": 90 },
+    { "widget": "artist", "weight": 60 },
+    { "widget": "lyrics", "weight": 30 }
+  ]
+}

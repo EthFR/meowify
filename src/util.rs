@@ -229,10 +229,20 @@ pub fn tray_template_rgba(size: usize) -> Vec<u8> {
 /// The mark rasterised to pixels: the window icon, the trays and the logo
 /// drawn in the app (`theme::logo`) all use this one picture.
 ///
-/// It is the polished disc of `packaging/icons` at every size: a darker rim
-/// around a lit face.
 pub fn app_icon_rgba(size: usize) -> Vec<u8> {
-    mark_rgba(size, true)
+    static LOGO: std::sync::OnceLock<image::RgbaImage> = std::sync::OnceLock::new();
+    let logo = LOGO.get_or_init(|| {
+        image::load_from_memory(include_bytes!("../assets/meowify.png"))
+            .expect("bundled Meowify logo")
+            .into_rgba8()
+    });
+    image::imageops::resize(
+        logo,
+        size as u32,
+        size as u32,
+        image::imageops::FilterType::Lanczos3,
+    )
+    .into_raw()
 }
 
 /// Mixes two colours, `t` of the way from `a` to `b`.
@@ -457,7 +467,7 @@ mod tests {
     #[test]
     fn the_icon_is_polished_at_every_size() {
         // #given the icon at a dock size and at a tray size
-        let (large, small) = (app_icon_rgba(128), app_icon_rgba(32));
+        let (large, small) = (mark_rgba(128, true), mark_rgba(32, true));
 
         // #then both have a darker rim around a lighter face
         let rim = pixel(&large, 128, 64, 6);
@@ -484,6 +494,15 @@ mod tests {
         let template = tray_template_rgba(44);
         assert_eq!(pixel(&template, 44, 24, 22)[3], 0);
         assert_eq!(pixel(&template, 44, 8, 22), [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn meowify_logo_resizes_for_desktop_icons() {
+        for size in [32, 128] {
+            let rgba = app_icon_rgba(size);
+            assert_eq!(rgba.len(), size * size * 4);
+            assert_eq!(pixel(&rgba, size, 0, 0), [248, 187, 212, 255]);
+        }
     }
 
     #[test]

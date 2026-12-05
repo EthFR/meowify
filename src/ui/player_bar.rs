@@ -46,7 +46,7 @@ pub(crate) fn end_tint_session(ctx: &egui::Context) {
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let mut fill = eased_fill(ui.ctx(), palette.panel, app.now_playing_tint());
-    if app.lyrics_fullscreen.is_some() {
+    if app.lyrics_fullscreen.is_some() || app.focus_until.is_some() {
         fill = fill.gamma_multiply(if palette.dark { 0.30 } else { 0.82 });
     }
     egui::Panel::bottom("player-bar")
@@ -596,7 +596,17 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         for response in &responses {
             egui::Popup::context_menu(response)
                 .frame(super::widgets::menu_frame(&palette))
-                .show(|ui| super::widgets::item_menu(ui, app, item, context.as_ref(), None));
+                .show(|ui| {
+                    let title = if super::now_playing::visible(app) {
+                        gettext(app.locale, "Hide Now Playing")
+                    } else {
+                        gettext(app.locale, "Show Now Playing")
+                    };
+                    if super::widgets::menu_item(ui, &palette, Some(Icon::Monitor), &title) {
+                        app.actions.push(Action::ToggleNowPlayingPanel);
+                    }
+                    super::widgets::item_menu(ui, app, item, context.as_ref(), None);
+                });
         }
     }
 
@@ -1000,6 +1010,18 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
             VOLUME_SLIDER_WIDTH - EXTRA_CONTROL_WIDTH,
             VOLUME_SLIDER_WIDTH,
         );
+    let more = theme::icon_button(
+        ui,
+        Icon::Ellipsis,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext(app.locale, "Playback options"),
+    );
+    egui::Popup::menu(&more)
+        .align(egui::RectAlign::TOP_END)
+        .frame(super::widgets::menu_frame(&palette))
+        .show(|ui| playback_options(app, ui));
     if full_screen_button_fits(room + VOLUME_SLIDER_WIDTH - volume_slider_width) {
         let inside = app.lyrics_fullscreen.is_some();
         let (icon, tip) = if inside {
@@ -1018,7 +1040,9 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
             egui::Id::new("volume-slider"),
             &gettext(app.locale, "Volume (%)"),
             shown as f32 / 100.0,
-            volume_slider_width,
+            // Reserve the options button inside the volume controls'
+            // existing footprint, so optional controls stay stable.
+            volume_slider_width - EXTRA_CONTROL_WIDTH,
             Some(0.05),
         ) {
             SliderEvent::Dragging(value) => {
@@ -1175,7 +1199,118 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     {
         app.actions.push(Action::ToggleFriendsPanel);
     }
+    let left = ui.min_rect().left() - EXTRA_CONTROL_WIDTH;
+    if left - transport_right >= TRANSPORT_GAP
+        && theme::icon_button(
+            ui,
+            Icon::Shrink,
+            18.0,
+            if app.show_mini_player {
+                palette.accent
+            } else {
+                palette.secondary
+            },
+            palette.text,
+            &gettext(app.locale, "Mini player"),
+        )
+        .clicked()
+    {
+        app.actions.push(Action::ToggleMiniPlayer);
+    }
+    let left = ui.min_rect().left() - EXTRA_CONTROL_WIDTH;
+    if now.is_some()
+        && left - transport_right >= TRANSPORT_GAP
+        && theme::icon_button(
+            ui,
+            Icon::Monitor,
+            18.0,
+            if super::now_playing::visible(app) {
+                palette.accent
+            } else {
+                palette.secondary
+            },
+            palette.text,
+            &gettext(app.locale, "Now Playing panel"),
+        )
+        .clicked()
+    {
+        app.actions.push(Action::ToggleNowPlayingPanel);
+    }
+    if ui.min_rect().left() - 2.0 * EXTRA_CONTROL_WIDTH - transport_right >= TRANSPORT_GAP {
+        let sleep = theme::icon_button(
+            ui,
+            Icon::Clock,
+            18.0,
+            if app.sleep_until.is_some() {
+                palette.accent
+            } else {
+                palette.secondary
+            },
+            palette.text,
+            &gettext(app.locale, "Sleep timer"),
+        );
+        let popup_id = egui::Id::new("player-sleep-timer");
+        egui::Popup::menu(&sleep)
+            .id(popup_id)
+            .align(egui::RectAlign::TOP_END)
+            .frame(super::widgets::menu_frame(&palette))
+            .show(|ui| super::widgets::sleep_timer_choices(ui, app));
+        if theme::icon_button(
+            ui,
+            Icon::Target,
+            18.0,
+            if app.focus_until.is_some() {
+                palette.accent
+            } else {
+                palette.secondary
+            },
+            palette.text,
+            &gettext(
+                app.locale,
+                if app.focus_until.is_some() {
+                    "End focus"
+                } else {
+                    "Focus mode"
+                },
+            ),
+        )
+        .clicked()
+        {
+            app.actions.push(super::widgets::focus_timer_action(app));
+        }
+    }
     stream_badge(app, ui, now, transport_right);
+}
+
+fn playback_options(app: &mut App, ui: &mut egui::Ui) {
+    use super::widgets;
+    if widgets::menu_item(
+        ui,
+        &app.palette,
+        Some(Icon::Shrink),
+        &gettext(app.locale, "Mini player"),
+    ) {
+        app.actions.push(Action::ToggleMiniPlayer);
+    }
+    let title = gettext(
+        app.locale,
+        if super::now_playing::visible(app) {
+            "Hide Now Playing"
+        } else {
+            "Show Now Playing"
+        },
+    );
+    if widgets::menu_item(ui, &app.palette, Some(Icon::Monitor), &title) {
+        app.actions.push(Action::ToggleNowPlayingPanel);
+    }
+    if let Some(item) = app.now_playing_item() {
+        let context = app.editable_context_playlist();
+        widgets::item_menu(ui, app, &item, context.as_ref(), None);
+    } else {
+        widgets::focus_timer_menu_item(ui, app);
+        widgets::sleep_timer_menu(ui, app);
+        widgets::spotify_social_menu(ui, app, None);
+    }
 }
 
 fn stream_badge(app: &App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_right: f32) {

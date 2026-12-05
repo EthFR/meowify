@@ -751,6 +751,25 @@ pub async fn items(
     rows_page(session, id, offset, limit, true).await
 }
 
+pub async fn whole_playlist(session: &Session, id: &str) -> Result<Vec<PlaylistItem>, Failure> {
+    let mut rows = Vec::new();
+    let mut offset = 0;
+    loop {
+        let page = items(session, id, offset, 50).await?;
+        let more = page.next.is_some();
+        rows.extend(page.items);
+        if !more {
+            return Ok(rows);
+        }
+        offset += 50;
+        if offset > 20_000 {
+            return Err(Failure::Retry(anyhow::anyhow!(
+                "invalid playlist pagination"
+            )));
+        }
+    }
+}
+
 /// One page of a playlist's rows with who added them and when, but no
 /// song details: what the app samples a long list's tail for.
 pub async fn sample(

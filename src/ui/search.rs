@@ -507,7 +507,7 @@ fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize
         // follows it (autoplay), as the Spotify apps do; the other results are
         // not a queue. A one-song list loads as that song's own context.
         let context = RowContext::Uris(Arc::from([item.uri().to_string()]));
-        widgets::track_row(
+        widgets::search_track_row(
             ui,
             app,
             TrackRow {

@@ -576,6 +576,10 @@ songs for your account, which takes some listening, Home leaves the shelf out.
 
 ## Custom themes
 
+The [Spotifast SDK](https://github.com/EthFR/my-spotfity/tree/main/contrib/sdk)
+includes a starter palette and a manifest format for local preset plugins.
+Use **Settings → Extensions** to import a preset or open the themes folder.
+
 Since 0.11.0, Spotifast puts eight palettes in the `themes` folder beside
 `settings.json` the first time it starts: Catppuccin, Catppuccin Latte,
 Nord, Ristretto, Rose Pine, Rose Pine Dawn, Rose Pine Moon and Tokyo

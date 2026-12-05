@@ -208,18 +208,33 @@ pub(super) fn compact_card(app: &mut App, ui: &mut egui::Ui, now: Option<&crate:
     };
     ui.add(egui::Label::new(egui::RichText::new(&now.title).color(palette.secondary)).truncate());
     ui.add_space(8.0);
+    synced_card_contents(app, ui, Some(now), &palette, 220.0);
+}
+
+fn synced_card_contents(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    now: Option<&crate::app::NowPlaying>,
+    palette: &theme::Palette,
+    max_height: f32,
+) {
+    let locale = app.locale;
+    let Some(now) = now else {
+        ui.label(gettext(locale, "Play a song to see its lyrics."));
+        return;
+    };
     if app.lyrics_uri.as_deref() != Some(now.uri.as_str())
         || matches!(app.lyrics, Loadable::NotLoaded)
     {
         app.actions.push(Action::RequestCompactLyrics);
-        widgets::loading_row(ui, &palette, locale);
+        widgets::loading_row(ui, palette, locale);
         return;
     }
     match &app.lyrics {
-        Loadable::NotLoaded | Loadable::Loading => widgets::loading_row(ui, &palette, locale),
+        Loadable::NotLoaded | Loadable::Loading => widgets::loading_row(ui, palette, locale),
         Loadable::Failed(error) => {
             ui.label(error);
-            if theme::pill_button(ui, &palette, &gettext(locale, "Try again"), false).clicked() {
+            if theme::pill_button(ui, palette, &gettext(locale, "Try again"), false).clicked() {
                 app.actions.push(Action::RetryLyrics);
             }
         }
@@ -245,7 +260,7 @@ pub(super) fn compact_card(app: &mut App, ui: &mut egui::Ui, now: Option<&crate:
             }
             egui::ScrollArea::vertical()
                 .id_salt(&now.uri)
-                .max_height(220.0)
+                .max_height(max_height)
                 .show(ui, |ui| {
                     for (index, line) in lyrics.lines.iter().enumerate() {
                         let is_active = active == Some(index);
@@ -836,15 +851,27 @@ fn cover_opens_immersive(app: &mut App, ui: &egui::Ui, cover: Rect, art: bool) {
 }
 
 pub(super) fn fullscreen_background(app: &mut App, ui: &mut egui::Ui) {
+    #[cfg(feature = "milkdrop")]
+    {
+        let rect = ui.max_rect();
+        if app.milkdrop_behind_lyrics() {
+            ui.painter()
+                .rect_filled(rect, 0.0, theme::Palette::dark().window);
+            if milkdrop_backdrop(app, ui, rect) {
+                return;
+            }
+        }
+    }
+    album_backdrop(app, ui);
+}
+
+pub(super) fn album_backdrop(app: &mut App, ui: &egui::Ui) {
     let rect = ui.max_rect();
     ui.painter()
         .rect_filled(rect, 0.0, theme::Palette::dark().window);
-    #[cfg(feature = "milkdrop")]
-    if milkdrop_backdrop(app, ui, rect) {
-        return;
-    }
-    let art = app
-        .now_playing()
+    let art = (app.private_playing.is_none())
+        .then(|| app.now_playing())
+        .flatten()
         .and_then(|now| preferred_backdrop_art(now.art_small, now.art_url));
     let painter = ui.painter().with_clip_rect(rect);
     let image = app
@@ -1001,6 +1028,31 @@ fn track_heading(app: &mut App, ui: &mut egui::Ui) {
             });
         });
     }
+}
+
+pub(super) fn focus_contents(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    now: Option<&crate::app::NowPlaying>,
+) {
+    let palette = theme::Palette::dark();
+    let Some(now) = now else {
+        theme::text(
+            ui,
+            gettext(app.locale, "Play a song to see its lyrics."),
+            theme::regular(16.0),
+            palette.secondary,
+        );
+        return;
+    };
+    if app.lyrics_uri.as_deref() != Some(now.uri.as_str())
+        || matches!(app.lyrics, Loadable::NotLoaded)
+    {
+        app.actions.push(Action::RequestCompactLyrics);
+        widgets::loading_row(ui, &palette, app.locale);
+        return;
+    }
+    fullscreen_contents(app, ui);
 }
 
 fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {

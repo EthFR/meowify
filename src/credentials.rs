@@ -30,16 +30,19 @@ pub enum Slot {
     Playback,
     Proxy,
     Soloist,
+    /// Retired browser credential slot, retained for cleanup.
+    WebSession,
 }
 
 impl Slot {
     pub const SPOTIFY: [Self; 3] = [Self::Shared, Self::Personal, Self::Playback];
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Shared,
         Self::Personal,
         Self::Playback,
         Self::Proxy,
         Self::Soloist,
+        Self::WebSession,
     ];
     pub(crate) fn index(self) -> usize {
         self as usize
@@ -51,6 +54,7 @@ impl Slot {
             Self::Playback => "playback",
             Self::Proxy => "proxy-password",
             Self::Soloist => "soloist-key",
+            Self::WebSession => "web-session",
         }
     }
 }
@@ -742,7 +746,7 @@ type Job = Box<dyn FnOnce(&mut dyn ProtectedStore) + Send>;
 struct Inner {
     dirs: AppDirs,
     profile: String,
-    generations: [AtomicU64; 5],
+    generations: [AtomicU64; 6],
     // Held only around the tiny local marker files, never a native store call.
     markers: Mutex<()>,
     jobs: mpsc::SyncSender<Job>,
@@ -960,7 +964,7 @@ impl Store {
     }
 
     fn legacy_paths(&self, slot: Slot) -> Vec<PathBuf> {
-        if slot == Slot::Soloist {
+        if matches!(slot, Slot::Soloist | Slot::WebSession) {
             return Vec::new();
         }
         if slot == Slot::Proxy {
@@ -974,6 +978,7 @@ impl Store {
             Slot::Playback => dirs.credentials_dir().join("credentials.json"),
             Slot::Proxy => unreachable!("proxy legacy paths handled above"),
             Slot::Soloist => unreachable!("Soloist has no legacy files"),
+            Slot::WebSession => unreachable!("the web session has no legacy files"),
         };
         let mut paths = vec![path.clone(), path.with_extension("json.tmp")];
         if slot != Slot::Playback {

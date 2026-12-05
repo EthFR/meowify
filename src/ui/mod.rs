@@ -12,8 +12,10 @@ mod keys;
 pub mod library;
 pub mod login;
 mod lyrics;
+pub(crate) mod mini_player;
 pub mod new_releases;
 pub mod notes;
+mod now_playing;
 pub mod player_bar;
 mod playlist_mix;
 mod prerelease;
@@ -50,7 +52,38 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         || (app.is_connected() && app.user.is_none());
     if !signed_in {
         player_bar::end_tint_session(ctx);
-        login::show(app, ui, connecting);
+        let private = app.page() == &Page::PrivateMusic;
+        if private {
+            if theme::soft_button(
+                ui,
+                &app.palette,
+                None,
+                &crate::i18n::gettext(app.locale, "Spotify sign in"),
+                false,
+            )
+            .clicked()
+            {
+                app.actions.push(Action::Open(Page::Home));
+            }
+            egui::ScrollArea::vertical().show(ui, |ui| private_music(app, ui));
+        } else {
+            login::show(app, ui, connecting);
+            egui::Area::new(Id::new("signed-out-private-music"))
+                .anchor(egui::Align2::LEFT_BOTTOM, vec2(16.0, -14.0))
+                .show(ctx, |ui| {
+                    if theme::soft_button(
+                        ui,
+                        &app.palette,
+                        Some(Icon::Music),
+                        &crate::i18n::gettext(app.locale, "On this device"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::Open(Page::PrivateMusic));
+                    }
+                });
+        }
         update::show(app, ctx);
         toasts(app, ctx, 20.0);
         caption_buttons(ui, &app.palette, app.locale);
@@ -71,7 +104,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     #[cfg(feature = "milkdrop")]
-    if app.immersive() {
+    if app.focus_until.is_none() && app.immersive() {
         if lyrics::immersive(app, ui) {
             player_bar::show(app, ui);
         }
@@ -93,11 +126,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         );
     }
-    if app.lyrics_fullscreen.is_some() {
+    if app.focus_until.is_some() {
+        lyrics::album_backdrop(app, ui);
+    } else if app.lyrics_fullscreen.is_some() {
         lyrics::fullscreen_background(app, ui);
     }
     player_bar::show(app, ui);
-    if app.lyrics_fullscreen.is_some() {
+    if let Some(deadline) = app.focus_until {
+        queue::side_panel(app, ui);
+        now_playing::focus(app, ui, deadline);
+    } else if app.lyrics_fullscreen.is_some() {
         lyrics::fullscreen(app, ui);
     } else {
         sidebar::show(app, ui);
@@ -127,6 +165,8 @@ fn playback_side_panel(app: &mut App, ui: &mut egui::Ui) {
         Some("lyrics-panel")
     } else if app.show_friends_panel {
         Some("friends-panel")
+    } else if now_playing::visible(app) {
+        Some("now-playing-panel")
     } else {
         None
     };
@@ -137,6 +177,7 @@ fn playback_side_panel(app: &mut App, ui: &mut egui::Ui) {
             "queue-panel",
             "lyrics-panel",
             "friends-panel",
+            "now-playing-panel",
         ] {
             ui.ctx()
                 .animate_bool_with_time(Id::new(panel).with("animation"), false, 0.0);
@@ -162,6 +203,7 @@ fn playback_side_panel(app: &mut App, ui: &mut egui::Ui) {
         Some("queue-panel") => queue::side_panel(app, ui),
         Some("lyrics-panel") => lyrics::side_panel(app, ui),
         Some("friends-panel") => friends::side_panel(app, ui),
+        Some("now-playing-panel") => now_playing::show(app, ui),
         _ => {}
     }
     if active.is_none()
@@ -203,7 +245,7 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
     if crate::window::fixed_size() {
         return;
     }
-    let panels = app.lyrics_fullscreen.is_none();
+    let panels = app.lyrics_fullscreen.is_none() && app.focus_until.is_none();
     let width = main_min_width(
         topbar::least_width(ctx),
         panels && app.settings.sidebar_visible,
@@ -211,6 +253,7 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
             && (app.show_queue_panel
                 || app.show_lyrics_panel
                 || app.show_friends_panel
+                || now_playing::visible(app)
                 || playlist_mix::visible(app)),
     )
     .round();
@@ -421,8 +464,10 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                     .show(ui, |ui| {
                         ui.multiply_opacity(opacity);
                         ui.set_min_width(ui.available_width());
-                        if let Some(section) = media_section(&page, app.search.filter) {
-                            media_title(app, ui, section);
+                        if !app.settings.sidebar_visible
+                            && let Some(section) = media_section(&page, app.search.filter)
+                        {
+                            media_title(app, ui, section, 28.0);
                         }
                         match page {
                             Page::Home => home::show(app, ui),
@@ -430,6 +475,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                             Page::NewReleases => new_releases::page(app, ui),
                             Page::Search => search::show(app, ui),
                             Page::SpotifyVideos => spotify_videos(app, ui),
+                            Page::PrivateMusic => private_music(app, ui),
                             Page::LikedSongs => collection::liked(app, ui),
                             Page::Albums | Page::Artists | Page::Podcasts | Page::Episodes => {
                                 library::show(app, ui, page)
@@ -456,6 +502,68 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
+fn private_music(app: &mut App, ui: &mut egui::Ui) {
+    use crate::i18n::gettext;
+    let palette = app.palette;
+    let locale = app.locale;
+    ui.add_space(8.0);
+    theme::text(
+        ui,
+        gettext(locale, "On this device"),
+        theme::bold(28.0),
+        palette.text,
+    );
+    theme::subtle(
+        ui,
+        &palette,
+        &gettext(
+            locale,
+            "MP3 and FLAC files are copied to Spotifast and play offline.",
+        ),
+    );
+    ui.add_space(12.0);
+    ui.add_enabled_ui(!app.private_importing, |ui| {
+        if theme::soft_button(
+            ui,
+            &palette,
+            Some(Icon::Plus),
+            &gettext(locale, "Add audio files"),
+            false,
+        )
+        .clicked()
+        {
+            app.actions.push(Action::ImportPrivateMusic);
+        }
+    });
+    if app.private_importing {
+        widgets::loading_row(ui, &palette, locale);
+    }
+    if app.private_music.is_empty() && !app.private_importing {
+        theme::subtle(ui, &palette, &gettext(locale, "No audio files yet."));
+    }
+    for path in &app.private_music {
+        let label = path.file_stem().unwrap_or_default().to_string_lossy();
+        let playing = app
+            .private_playing
+            .as_ref()
+            .is_some_and(|(active, _)| active == path);
+        let icon = if playing {
+            Icon::Square
+        } else {
+            Icon::PlayFilled
+        };
+        ui.push_id(path, |ui| {
+            if theme::soft_button(ui, &palette, Some(icon), &label, playing).clicked() {
+                app.actions.push(if playing {
+                    Action::StopPrivateMusic
+                } else {
+                    Action::PlayPrivateMusic(path.clone())
+                });
+            }
+        });
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MediaSection {
     Music,
@@ -467,6 +575,7 @@ enum MediaSection {
 fn media_section(page: &Page, filter: crate::model::SearchFilter) -> Option<MediaSection> {
     match page {
         Page::Home => Some(MediaSection::Music),
+        Page::Podcasts | Page::Episodes | Page::Show(_) => Some(MediaSection::Podcasts),
         Page::Search if filter == crate::model::SearchFilter::Audiobooks => {
             Some(MediaSection::Audiobooks)
         }
@@ -475,7 +584,12 @@ fn media_section(page: &Page, filter: crate::model::SearchFilter) -> Option<Medi
     }
 }
 
-fn media_title(app: &mut App, ui: &mut egui::Ui, current: MediaSection) {
+fn sidebar_media_title(app: &mut App, ui: &mut egui::Ui) {
+    let section = media_section(app.page(), app.search.filter).unwrap_or(MediaSection::Music);
+    media_title(app, ui, section, 23.0);
+}
+
+fn media_title(app: &mut App, ui: &mut egui::Ui, current: MediaSection, font_size: f32) {
     use crate::i18n::gettext;
     use crate::model::SearchFilter;
     use crate::theme::Icon;
@@ -512,7 +626,7 @@ fn media_title(app: &mut App, ui: &mut egui::Ui, current: MediaSection) {
     let response = ui.add(
         egui::Button::new((
             egui::RichText::new(title.as_ref())
-                .font(theme::bold(28.0))
+                .font(theme::bold(font_size))
                 .color(palette.text),
             Icon::ChevronDown.image(palette.secondary, 18.0),
         ))
@@ -534,8 +648,7 @@ fn media_title(app: &mut App, ui: &mut egui::Ui, current: MediaSection) {
                     &palette,
                     (section == current).then_some(Icon::Check),
                     &label,
-                ) && section != current
-                {
+                ) {
                     if section == MediaSection::Audiobooks {
                         app.actions
                             .push(Action::SetSearchFilter(SearchFilter::Audiobooks));

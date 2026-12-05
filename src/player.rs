@@ -292,6 +292,7 @@ impl LoadSpec {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerCommand {
     Toggle,
+    Pause,
     Next,
     Previous,
     /// Remove manually queued tracks and keep context tracks.
@@ -1021,11 +1022,13 @@ impl Engine {
             // Something else chosen replaces the song a dropped session left.
             self.stop_carrying();
         }
-        if command == PlayerCommand::Toggle {
+        if matches!(command, PlayerCommand::Toggle | PlayerCommand::Pause) {
             let held = {
                 let mut state = lock(&self.state);
                 let watch = lock(&self.watch);
-                (watch.stalled || watch.reloading.is_some()).then(|| {
+                let may_change = command == PlayerCommand::Toggle
+                    || matches!(state.playback, Playback::Playing | Playback::Loading);
+                ((watch.stalled || watch.reloading.is_some()) && may_change).then(|| {
                     toggle_held(&mut state);
                     state.clone()
                 })
@@ -1052,6 +1055,7 @@ impl Engine {
         let spirc = &self.spirc;
         match command {
             PlayerCommand::Toggle => spirc.play_pause()?,
+            PlayerCommand::Pause => spirc.pause()?,
             PlayerCommand::Next => spirc.next()?,
             PlayerCommand::Previous => spirc.prev()?,
             PlayerCommand::ClearQueue => spirc.clear_queue()?,

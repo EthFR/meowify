@@ -119,6 +119,7 @@ pub enum Page {
     Podcasts,
     Episodes,
     SpotifyVideos,
+    PrivateMusic,
     Playlist(String),
     Song(String),
     Album(String),
@@ -148,6 +149,7 @@ impl Page {
             Page::Podcasts => "podcasts".into(),
             Page::Episodes => "episodes".into(),
             Page::SpotifyVideos => "spotify-videos".into(),
+            Page::PrivateMusic => "private-music".into(),
             Page::Playlist(id) => format!("playlist:{id}"),
             Page::Song(id) => format!("song:{id}"),
             Page::Album(id) => format!("album:{id}"),
@@ -173,6 +175,7 @@ impl Page {
             "podcasts" => Page::Podcasts,
             "episodes" => Page::Episodes,
             "spotify-videos" => Page::SpotifyVideos,
+            "private-music" => Page::PrivateMusic,
             "queue" => Page::Queue,
             "settings" => Page::Settings,
             "notes" => Page::Notes,
@@ -213,6 +216,14 @@ pub enum QueueTab {
     #[default]
     Queue,
     Recents,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QueueSongSource {
+    #[default]
+    Search,
+    Playlists,
+    Albums,
 }
 
 impl QueueTab {
@@ -1090,6 +1101,7 @@ pub struct DragEntry {
 
 #[derive(Clone, Debug)]
 pub enum Dialog {
+    SongCredits(Box<crate::api::models::Track>),
     Note {
         id: String,
         editing: bool,
@@ -1113,12 +1125,32 @@ pub enum Dialog {
         generating: bool,
         error: Option<String>,
     },
+    CreateMixedPlaylist {
+        name: String,
+    },
+    BlendPlaylists {
+        name: String,
+        first: String,
+        second: String,
+    },
+    CreateLibraryFolder {
+        name: String,
+    },
+    JamUnavailable,
     AddPlaylistSongs {
         playlist_id: String,
+        import_link: bool,
         query: String,
         request: Option<u64>,
         results: Loadable<Arc<[crate::api::models::Track]>>,
         add_error: Option<String>,
+    },
+    AddQueueSongs {
+        source: QueueSongSource,
+        collection: Option<(Page, String)>,
+        query: String,
+        request: Option<u64>,
+        results: Loadable<Arc<[crate::api::models::Track]>>,
     },
     EditPlaylist {
         cover: crate::playlist_cover::Draft,
@@ -1328,8 +1360,22 @@ pub enum Action {
         public: bool,
         add_uris: Vec<String>,
     },
+    CreateMixedPlaylist(String),
+    BlendPlaylists {
+        name: String,
+        first: String,
+        second: String,
+    },
+    CreateLibraryFolder(String),
+    SetLibraryFolderMember {
+        name: String,
+        uri: String,
+        include: bool,
+    },
+    DeleteLibraryFolder(String),
     GenerateAiPlaylist(String),
     FindPlaylistSongs(String),
+    LoadQueueSongCollection(Page),
     LoadPlaylistSuggestions,
     ChoosePlaylistCover(String),
     UploadPlaylistCover(String),
@@ -1433,9 +1479,18 @@ pub enum Action {
     NewNote,
     DeleteNote(String),
     ToggleSidebar,
+    ImportPrivateMusic,
+    PlayPrivateMusic(std::path::PathBuf),
+    StopPrivateMusic,
+    SetSleepTimer(Option<std::time::Duration>),
+    SetFocusTimer(Option<std::time::Duration>),
+    ToggleSmartShuffleExclusion(String),
+    ToggleNowPlayingPanel,
+    ToggleNowPlayingCompact,
     ToggleQueuePanel,
     ToggleLyricsPanel,
     RequestCompactLyrics,
+    ToggleFocusLyrics,
     /// Show or hide what friends are listening to, in the right panel.
     ToggleFriendsPanel,
     SetLyricsFullscreen(bool),
@@ -1450,6 +1505,8 @@ pub enum Action {
     DownloadUpdate,
     InstallUpdate,
     SettingsChanged,
+    /// Saves the Spotify web session token AI playlists are made with. An
+    /// empty value forgets it.
     SetTheme(crate::settings::ThemeChoice),
     /// Draw the interface in this language from the next frame on.
     SetLanguage(crate::settings::LanguageChoice),
@@ -1492,6 +1549,7 @@ pub enum Action {
     ClearPlayHistory,
     /// Open or close the Winamp window.
     ToggleWinampWindow,
+    ToggleMiniPlayer,
     /// The pointer or a key on a view of a Windows Media Player skin.
     WmpInput {
         view: u32,
@@ -1510,6 +1568,25 @@ pub enum Action {
     OpenSkinsFolder,
     /// Pick the folder a playlist's local files play from.
     ChooseLocalFilesFolder,
+    TransferPlaylist {
+        id: String,
+        name: String,
+        duplicate: bool,
+    },
+    CreateSongFolder {
+        playlist: String,
+        name: String,
+    },
+    DeleteSongFolder {
+        playlist: String,
+        name: String,
+    },
+    SetSongFolderMembers {
+        playlist: String,
+        name: String,
+        uris: Vec<String>,
+        include: bool,
+    },
     /// Stop playing local files.
     ForgetLocalFilesFolder,
     OpenLocalFilesFolder,

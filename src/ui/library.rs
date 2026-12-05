@@ -34,9 +34,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
             gettext(locale, "Saved episodes appear here."),
         ),
     };
-    if page == Page::Podcasts {
-        super::media_title(app, ui, super::MediaSection::Podcasts);
-    } else {
+    if page != Page::Podcasts || app.settings.sidebar_visible {
         theme::text(ui, title.as_ref(), theme::bold(28.0), palette.text);
         ui.add_space(14.0);
     }

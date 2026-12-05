@@ -2,9 +2,10 @@
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke};
 
+use crate::api::models::{PlayableItem, PlaylistItem, Track};
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext};
-use crate::model::{Action, Dialog, Loadable};
+use crate::model::{Action, Dialog, Loadable, Page, QueueSongSource};
 use crate::theme;
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -39,11 +40,36 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             let width = if matches!(dialog, Dialog::Note { .. }) {
                 (ctx.content_rect().width() - 80.0).clamp(240.0, 650.0)
+            } else if matches!(dialog, Dialog::AddQueueSongs { .. }) {
+                (ctx.content_rect().width() - 80.0).clamp(230.0, 600.0)
             } else {
                 420.0
             };
             ui.set_width(width);
             match dialog {
+                Dialog::SongCredits(track) => {
+                    theme::text(ui, gettext(locale, "Credits"), theme::bold(22.0), palette.text);
+                    theme::text(ui, &track.name, theme::semibold(16.0), palette.text);
+                    ui.add_space(8.0);
+                    if !track.artists.is_empty() {
+                        theme::subtle(ui, &palette, &gettext(locale, "Performed by"));
+                        theme::text(ui, track.artist_names(), theme::regular(14.0), palette.text);
+                    }
+                    if let Some(album) = &track.album {
+                        for notice in &album.copyrights {
+                            theme::subtle(ui, &palette, &notice.text);
+                        }
+                    }
+                    ui.add_space(12.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if theme::soft_button(ui, &palette, None, &gettext(locale, "Full credits in Spotify"), false).clicked() {
+                            app.actions.push(Action::OpenInSpotify(track.uri.clone()));
+                        }
+                        if theme::pill_button(ui, &palette, &gettext(locale, "Done"), true).clicked() {
+                            app.actions.push(Action::CloseDialog);
+                        }
+                    });
+                }
                 Dialog::Note { id, editing, confirm_delete } => {
                     super::notes::dialog(app, ui, &id, editing, confirm_delete);
                 }
@@ -66,7 +92,19 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::CreatePlaylist { .. } => create_playlist(app, ui),
                 Dialog::CreateAiPlaylist { .. } => create_ai_playlist(app, ui),
+                Dialog::CreateMixedPlaylist { .. } | Dialog::CreateLibraryFolder { .. } => create_named_item(app, ui),
+                Dialog::BlendPlaylists { .. } => blend_playlists(app, ui),
+                Dialog::JamUnavailable => {
+                    theme::text(ui, gettext(locale, "Spotify Jam"), theme::bold(20.0), palette.text);
+                    ui.label(gettext(locale, "Spotify’s public API does not let Spotifast host or join Jams."));
+                    buttons(ui, |ui| {
+                        if theme::pill_button(ui, &palette, &gettext(locale, "Close"), false).clicked() {
+                            app.actions.push(Action::CloseDialog);
+                        }
+                    });
+                }
                 Dialog::AddPlaylistSongs { .. } => add_playlist_songs(app, ui),
+                Dialog::AddQueueSongs { .. } => add_queue_songs(app, ui),
                 Dialog::EditPlaylist { .. } => edit_playlist(app, ui),
                 Dialog::ConfirmDeletePlaylist { id, name, owned } => {
                     theme::text(
@@ -440,6 +478,143 @@ fn create_playlist(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
+fn create_named_item(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let (name, mixed) = match &mut app.dialog {
+        Some(Dialog::CreateMixedPlaylist { name }) => (name, true),
+        Some(Dialog::CreateLibraryFolder { name }) => (name, false),
+        _ => return,
+    };
+    let title = if mixed {
+        "New mixed playlist"
+    } else {
+        "New Library folder"
+    };
+    theme::text(ui, gettext(locale, title), theme::bold(20.0), palette.text);
+    ui.add_space(12.0);
+    let field = text_field(
+        ui,
+        &palette,
+        locale,
+        "new-named-item",
+        name,
+        &gettext(locale, "Name"),
+        true,
+    );
+    ui.add_space(16.0);
+    let submitted = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    let name = name.trim().to_owned();
+    buttons(ui, |ui| {
+        if mixed && app.playlist_busy {
+            theme::spinner(ui, 18.0, palette.accent);
+        } else {
+            if (theme::pill_button(ui, &palette, &gettext(locale, "Create"), true).clicked()
+                || submitted)
+                && !name.is_empty()
+            {
+                app.actions.push(if mixed {
+                    Action::CreateMixedPlaylist(name)
+                } else {
+                    Action::CreateLibraryFolder(name)
+                });
+            }
+            if theme::pill_button(ui, &palette, &gettext(locale, "Cancel"), false).clicked() {
+                app.actions.push(Action::CloseDialog);
+            }
+        }
+    });
+}
+
+fn blend_playlists(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let choices = app.library.playlists.get();
+    let Some(Dialog::BlendPlaylists {
+        name,
+        first,
+        second,
+    }) = &mut app.dialog
+    else {
+        return;
+    };
+    theme::text(
+        ui,
+        gettext(locale, "Blend playlists"),
+        theme::bold(20.0),
+        palette.text,
+    );
+    theme::subtle(
+        ui,
+        &palette,
+        &gettext(
+            locale,
+            "Alternate tracks from two Library playlists in a new private playlist.",
+        ),
+    );
+    ui.add_space(12.0);
+    text_field(
+        ui,
+        &palette,
+        locale,
+        "blend-name",
+        name,
+        &gettext(locale, "Blend name"),
+        true,
+    );
+    for (id, value, label) in [
+        ("first", first, "First playlist"),
+        ("second", second, "Second playlist"),
+    ] {
+        let selected = choices
+            .and_then(|playlists| playlists.iter().find(|playlist| playlist.id == *value))
+            .map(|playlist| playlist.name.as_str());
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(selected.unwrap_or(&gettext(locale, label)))
+            .width(280.0)
+            .show_ui(ui, |ui| {
+                if let Some(playlists) = choices {
+                    for playlist in playlists.iter() {
+                        ui.selectable_value(value, playlist.id.clone(), &playlist.name);
+                    }
+                }
+            });
+    }
+    ui.add_space(14.0);
+    let Some(Dialog::BlendPlaylists {
+        name,
+        first,
+        second,
+    }) = &app.dialog
+    else {
+        return;
+    };
+    if app.playlist_busy {
+        theme::spinner(ui, 18.0, palette.accent);
+        return;
+    }
+    let ready =
+        !name.trim().is_empty() && !first.is_empty() && !second.is_empty() && first != second;
+    buttons(ui, |ui| {
+        if ui
+            .add_enabled_ui(ready, |ui| {
+                theme::pill_button(ui, &palette, &gettext(locale, "Create"), true)
+            })
+            .inner
+            .clicked()
+        {
+            app.actions.push(Action::BlendPlaylists {
+                name: name.trim().into(),
+                first: first.clone(),
+                second: second.clone(),
+            });
+        }
+        if theme::pill_button(ui, &palette, &gettext(locale, "Cancel"), false).clicked() {
+            app.actions.push(Action::CloseDialog);
+        }
+    });
+}
+
 fn create_ai_playlist(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
@@ -517,6 +692,7 @@ fn add_playlist_songs(app: &mut App, ui: &mut egui::Ui) {
     let locale = app.locale;
     let Some(Dialog::AddPlaylistSongs {
         playlist_id,
+        import_link,
         query,
         request,
         results,
@@ -528,9 +704,9 @@ fn add_playlist_songs(app: &mut App, ui: &mut egui::Ui) {
     let Some(page) = app.playlist_pages.get(playlist_id) else {
         return;
     };
-    if page.playlist.get().is_none() {
+    let Some(playlist) = page.playlist.get() else {
         return;
-    }
+    };
     theme::text(
         ui,
         gettext(locale, "Add songs"),
@@ -538,10 +714,28 @@ fn add_playlist_songs(app: &mut App, ui: &mut egui::Ui) {
         palette.text,
     );
     ui.add_space(10.0);
+    let mut next_mode = *import_link;
+    ui.horizontal(|ui| {
+        for (mode, label) in [
+            (false, gettext(locale, "Search")),
+            (true, gettext(locale, "Import link")),
+        ] {
+            if theme::pill_button(ui, &palette, &label, mode == *import_link).clicked() {
+                next_mode = mode;
+            }
+        }
+    });
+    if next_mode != *import_link {
+        *import_link = next_mode;
+        *request = None;
+        *results = Loadable::NotLoaded;
+        *add_error = None;
+    }
+    ui.add_space(8.0);
     if let Some(error) = add_error {
         ui.label(egui::RichText::new(error.as_str()).color(palette.danger));
     }
-    let busy = page.pending_writes > 0;
+    let busy = page.pending_writes > 0 || app.playlist_busy;
     if busy {
         super::widgets::loading_row(ui, &palette, locale);
     }
@@ -551,22 +745,40 @@ fn add_playlist_songs(app: &mut App, ui: &mut egui::Ui) {
         locale,
         "find-playlist-songs",
         query,
-        &gettext(locale, "Search for a song or paste a Spotify track link"),
+        &if *import_link {
+            gettext(locale, "Paste a Spotify song or playlist link")
+        } else {
+            gettext(locale, "Search for a song")
+        },
         true,
     );
     if field.changed() {
         *request = None;
         *results = Loadable::NotLoaded;
+        *add_error = None;
     }
     ui.add_space(8.0);
-    let link = crate::link::parse(query.trim()).filter(|uri| uri.starts_with("spotify:track:"));
+    let link = crate::link::parse(query.trim());
+    let track_link = link
+        .as_deref()
+        .filter(|uri| uri.starts_with("spotify:track:"));
+    let playlist_link = link
+        .as_deref()
+        .is_some_and(|uri| uri.starts_with("spotify:playlist:"));
+    let valid_link = track_link.is_some() || playlist_link;
+    if *import_link && !query.trim().is_empty() && !valid_link {
+        ui.label(gettext(locale, "Enter a Spotify song or playlist link."));
+    }
     buttons(ui, |ui| {
-        let label = if link.is_some() {
+        let label = if track_link.is_some() {
             gettext(locale, "Add link")
+        } else if playlist_link || *import_link {
+            gettext(locale, "Load playlist")
         } else {
-            gettext(locale, "Search")
+            gettext(locale, "Find songs")
         };
-        let can_submit = !busy && request.is_none() && !query.trim().is_empty();
+        let can_submit =
+            !busy && request.is_none() && !query.trim().is_empty() && (!*import_link || valid_link);
         let submit = ui.add_enabled_ui(can_submit, |ui| {
             theme::pill_button(ui, &palette, &label, true)
         });
@@ -574,13 +786,13 @@ fn add_playlist_songs(app: &mut App, ui: &mut egui::Ui) {
             && (submit.inner.clicked()
                 || (field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))))
         {
-            if let Some(uri) = link {
-                let id = crate::util::uri_id(&uri).unwrap_or_default().to_owned();
+            if let Some(uri) = track_link {
+                let id = crate::util::uri_id(uri).unwrap_or_default().to_owned();
                 let track = app.track_cache.get(&id).cloned().unwrap_or_else(|| {
                     crate::api::models::Track {
                         id: Some(id),
                         name: gettext(locale, "Spotify track").into_owned(),
-                        uri,
+                        uri: uri.to_owned(),
                         ..Default::default()
                     }
                 });
@@ -610,17 +822,42 @@ fn add_playlist_songs(app: &mut App, ui: &mut egui::Ui) {
             ui.label(gettext(locale, "No songs found"));
         }
         Loadable::Loaded(tracks) => {
-            egui::ScrollArea::vertical()
-                .max_height(285.0)
-                .show(ui, |ui| {
-                    for track in tracks.iter().filter(|track| !track.uri.is_empty()) {
+            if playlist_link
+                && ui
+                    .add_enabled_ui(!busy, |ui| {
+                        theme::pill_button(ui, &palette, &gettext(locale, "Add all songs"), true)
+                    })
+                    .inner
+                    .clicked()
+            {
+                *add_error = None;
+                app.actions.push(Action::AddToPlaylist {
+                    playlist_id: playlist_id.clone(),
+                    playlist_name: playlist.name.clone(),
+                    items: tracks
+                        .iter()
+                        .cloned()
+                        .map(crate::api::models::PlayableItem::Track)
+                        .collect(),
+                });
+            }
+            egui::ScrollArea::vertical().max_height(285.0).show_rows(
+                ui,
+                36.0,
+                tracks.len(),
+                |ui, range| {
+                    for index in range {
+                        let track = &tracks[index];
                         let added =
                             page.items.items.iter().any(|row| {
                                 row.playable().is_some_and(|item| item.uri() == track.uri)
                             });
                         if ui
-                            .add_enabled_ui(!busy, |ui| {
-                                super::widgets::add_song_row(ui, &palette, locale, track, added)
+                            .push_id(index, |ui| {
+                                ui.add_enabled_ui(!busy && !track.uri.is_empty(), |ui| {
+                                    super::widgets::add_song_row(ui, &palette, locale, track, added)
+                                })
+                                .inner
                             })
                             .inner
                         {
@@ -630,9 +867,465 @@ fn add_playlist_songs(app: &mut App, ui: &mut egui::Ui) {
                             });
                         }
                     }
-                });
+                },
+            );
         }
     }
+}
+
+fn add_queue_songs(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let Some(Dialog::AddQueueSongs {
+        source,
+        collection,
+        query,
+        request,
+        results,
+    }) = &mut app.dialog
+    else {
+        return;
+    };
+    egui::Sides::new().shrink_left().show(
+        ui,
+        |ui| {
+            theme::text(
+                ui,
+                gettext(locale, "Add songs to queue"),
+                theme::bold(20.0),
+                palette.text,
+            );
+        },
+        |ui| {
+            if theme::pill_button(ui, &palette, &gettext(locale, "Done"), false).clicked() {
+                app.actions.push(Action::CloseDialog);
+            }
+        },
+    );
+    ui.add_space(10.0);
+    let choices = [
+        (QueueSongSource::Search, gettext(locale, "Search")),
+        (QueueSongSource::Playlists, gettext(locale, "Playlists")),
+        (QueueSongSource::Albums, gettext(locale, "Albums")),
+    ];
+    if let Some(next) = super::widgets::chips(
+        ui,
+        &palette,
+        &choices
+            .each_ref()
+            .map(|(source, label)| (*source, label.as_ref())),
+        *source,
+    ) && next != *source
+    {
+        *source = next;
+        *collection = None;
+        let page = match next {
+            QueueSongSource::Search => None,
+            QueueSongSource::Playlists => Some(Page::Home),
+            QueueSongSource::Albums => Some(Page::Albums),
+        };
+        if let Some(page) = page {
+            app.actions.push(Action::LoadQueueSongCollection(page));
+        }
+    }
+    ui.add_space(10.0);
+
+    if *source == QueueSongSource::Playlists && ui.available_width() >= 450.0 {
+        let mut current = collection.clone();
+        ui.horizontal_top(|ui| {
+            let width = (ui.available_width() * 0.32).clamp(138.0, 200.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(width);
+                    if let Some(selected) = queue_playlist_choices(
+                        ui,
+                        &palette,
+                        locale,
+                        &app.library,
+                        &mut app.actions,
+                        app.network_reachable,
+                        current.as_ref().map(|(page, _)| page),
+                    ) {
+                        current = Some(selected);
+                    }
+                },
+            );
+            ui.separator();
+            ui.vertical(|ui| {
+                if let Some((page, name)) = &current {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(name)
+                                .font(theme::bold(16.0))
+                                .color(palette.text),
+                        )
+                        .truncate(),
+                    );
+                    ui.add_space(8.0);
+                    queue_collection_tracks(app, ui, page.clone());
+                } else {
+                    ui.label(gettext(locale, "Choose a playlist to see its songs."));
+                }
+            });
+        });
+        if let Some(Dialog::AddQueueSongs { collection, .. }) = &mut app.dialog {
+            *collection = current;
+        }
+        return;
+    }
+
+    if let Some((page, name)) = collection.clone() {
+        if theme::soft_button(
+            ui,
+            &palette,
+            Some(theme::Icon::ChevronLeft),
+            &gettext(locale, "Back"),
+            false,
+        )
+        .clicked()
+        {
+            *collection = None;
+            return;
+        }
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(name)
+                    .font(theme::bold(16.0))
+                    .color(palette.text),
+            )
+            .truncate(),
+        );
+        ui.add_space(8.0);
+        queue_collection_tracks(app, ui, page);
+        return;
+    }
+
+    match source {
+        QueueSongSource::Search => {
+            let field = text_field(
+                ui,
+                &palette,
+                locale,
+                "find-queue-songs",
+                query,
+                &gettext(locale, "Search for a song or paste a Spotify track link"),
+                true,
+            );
+            if field.changed() {
+                *request = None;
+                *results = Loadable::NotLoaded;
+            }
+            ui.add_space(8.0);
+            let can_submit = !query.trim().is_empty() && request.is_none();
+            buttons(ui, |ui| {
+                let search = ui.add_enabled_ui(can_submit, |ui| {
+                    theme::pill_button(ui, &palette, &gettext(locale, "Find songs"), true)
+                });
+                if can_submit
+                    && (search.inner.clicked()
+                        || (field.lost_focus()
+                            && ui.input(|input| input.key_pressed(egui::Key::Enter))))
+                {
+                    app.actions
+                        .push(Action::FindPlaylistSongs(query.trim().to_owned()));
+                }
+            });
+            ui.add_space(10.0);
+            match results {
+                Loadable::NotLoaded => {}
+                Loadable::Loading => super::widgets::skeleton_rows(ui, &palette, locale, 3),
+                Loadable::Failed(error) => {
+                    ui.label(egui::RichText::new(error.as_str()).color(palette.danger));
+                }
+                Loadable::Loaded(tracks) => {
+                    let picked = ui
+                        .push_id(query.as_str(), |ui| {
+                            queue_track_results(ui, &palette, locale, tracks.iter())
+                        })
+                        .inner;
+                    app.actions.extend(picked);
+                }
+            }
+        }
+        QueueSongSource::Playlists => {
+            if let Some(selected) = queue_playlist_choices(
+                ui,
+                &palette,
+                locale,
+                &app.library,
+                &mut app.actions,
+                app.network_reachable,
+                collection.as_ref().map(|(page, _)| page),
+            ) {
+                *collection = Some(selected);
+            }
+        }
+        QueueSongSource::Albums => {
+            let albums = &app.library.albums;
+            let empty = gettext(locale, "No albums found");
+            if let Some(index) = queue_collection_results(
+                ui,
+                &palette,
+                "queue-albums",
+                albums.items.len(),
+                if albums.loaded_once { &empty } else { "" },
+                None,
+                |index| &albums.items[index].album.name,
+            ) {
+                let album = &albums.items[index].album;
+                let page = Page::Album(album.id.clone());
+                app.actions
+                    .push(Action::LoadQueueSongCollection(page.clone()));
+                *collection = Some((page, album.name.clone()));
+            }
+            app.actions.extend(queue_paging(
+                ui,
+                &palette,
+                locale,
+                Page::Albums,
+                albums,
+                app.network_reachable,
+            ));
+        }
+    }
+}
+
+fn queue_playlist_choices(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: Locale,
+    library: &crate::model::Library,
+    actions: &mut Vec<Action>,
+    online: bool,
+    selected: Option<&Page>,
+) -> Option<(Page, String)> {
+    match &library.playlists {
+        Loadable::Loaded(playlists) => {
+            let playlists = playlists
+                .iter()
+                .filter(|playlist| !playlist.id.is_empty() && !playlist.name.is_empty())
+                .collect::<Vec<_>>();
+            let empty = gettext(locale, "No playlists found");
+            let index = queue_collection_results(
+                ui,
+                palette,
+                "queue-playlists",
+                playlists.len(),
+                &empty,
+                playlists.iter().position(
+                    |playlist| matches!(selected, Some(Page::Playlist(id)) if id == &playlist.id),
+                ),
+                |index| &playlists[index].name,
+            );
+            if library.playlists_next.is_some() && paging_button(ui, palette, locale, "Load more") {
+                actions.push(Action::LoadMore(Page::Home));
+            } else if library.playlists_loading_since.is_some() {
+                super::widgets::loading_row(ui, palette, locale);
+            }
+            let playlist = playlists.get(index?)?;
+            let page = Page::Playlist(playlist.id.clone());
+            if selected != Some(&page) {
+                actions.push(Action::LoadQueueSongCollection(page.clone()));
+            }
+            Some((page, playlist.name.clone()))
+        }
+        Loadable::Failed(error) => {
+            ui.label(error);
+            if online && paging_button(ui, palette, locale, "Try again") {
+                actions.push(Action::LoadQueueSongCollection(Page::Home));
+            }
+            None
+        }
+        _ => {
+            if online {
+                super::widgets::skeleton_rows(ui, palette, locale, 3);
+            } else {
+                ui.label(gettext(locale, "You're offline"));
+            }
+            None
+        }
+    }
+}
+
+fn queue_results_area(ui: &egui::Ui, id: &str) -> egui::ScrollArea {
+    let max_height = (ui.ctx().content_rect().height() - 295.0).clamp(84.0, 680.0);
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(max_height)
+        .min_scrolled_height(max_height)
+}
+
+fn queue_collection_results<'a>(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    id: &str,
+    count: usize,
+    empty: &str,
+    selected: Option<usize>,
+    name: impl Fn(usize) -> &'a str,
+) -> Option<usize> {
+    if count == 0 {
+        if !empty.is_empty() {
+            ui.label(empty);
+        }
+        return None;
+    }
+    let mut chosen = None;
+    let height = 30.0;
+    queue_results_area(ui, id).show_rows(ui, height, count, |ui, rows| {
+        for index in rows {
+            let response = ui
+                .push_id(index, |ui| {
+                    let label = egui::RichText::new(name(index))
+                        .font(theme::medium(14.0))
+                        .color(palette.text);
+                    ui.add(
+                        egui::Button::new(label)
+                            .min_size(egui::vec2(0.0, height))
+                            .selected(selected == Some(index))
+                            .frame(selected == Some(index))
+                            .wrap_mode(egui::TextWrapMode::Truncate),
+                    )
+                })
+                .inner;
+            if response.clicked() {
+                chosen = Some(index);
+            }
+        }
+    });
+    chosen
+}
+
+fn queue_collection_tracks(app: &mut App, ui: &mut egui::Ui, page: Page) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let online = app.network_reachable;
+    ui.push_id(&page, |ui| {
+        let (picked, paging) = match &page {
+            Page::Playlist(id) => {
+                let Some(playlist) = app.playlist_pages.get(id) else {
+                    return;
+                };
+                let tracks = playlist
+                    .items
+                    .items
+                    .iter()
+                    .filter_map(PlaylistItem::playable)
+                    .filter_map(|item| match item {
+                        PlayableItem::Track(track) => Some(track),
+                        PlayableItem::Episode(_) => None,
+                    });
+                (
+                    if playlist.items.loaded_once {
+                        queue_track_results(ui, &palette, locale, tracks)
+                    } else {
+                        None
+                    },
+                    queue_paging(ui, &palette, locale, page.clone(), &playlist.items, online),
+                )
+            }
+            Page::Album(id) => {
+                let Some(album) = app.album_pages.get(id) else {
+                    return;
+                };
+                if let Loadable::Failed(error) = &album.album {
+                    ui.label(error);
+                    if online && paging_button(ui, &palette, locale, "Try again") {
+                        app.actions.push(Action::Reload(page.clone()));
+                    }
+                    return;
+                }
+                let picked = if album.tracks.loaded_once {
+                    queue_track_results(ui, &palette, locale, album.tracks.items.iter())
+                } else {
+                    None
+                };
+                let paging = if matches!(album.album, Loadable::Loading) {
+                    super::widgets::loading_row(ui, &palette, locale);
+                    None
+                } else {
+                    queue_paging(ui, &palette, locale, page.clone(), &album.tracks, online)
+                };
+                (picked, paging)
+            }
+            _ => return,
+        };
+        app.actions.extend(picked);
+        app.actions.extend(paging);
+    });
+}
+
+fn queue_track_results<'a>(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: Locale,
+    tracks: impl Iterator<Item = &'a Track>,
+) -> Option<Action> {
+    let tracks = tracks
+        .filter(|track| track.uri.starts_with("spotify:track:") && track.is_playable != Some(false))
+        .collect::<Vec<_>>();
+    if tracks.is_empty() {
+        ui.label(gettext(locale, "No songs found"));
+        return None;
+    }
+    let mut picked = None;
+    queue_results_area(ui, "queue-song-results").show_rows(ui, 36.0, tracks.len(), |ui, rows| {
+        for index in rows {
+            let track = tracks[index];
+            if ui
+                .push_id(index, |ui| {
+                    super::widgets::add_song_row(ui, palette, locale, track, false)
+                })
+                .inner
+            {
+                picked = Some(Action::AddToQueue {
+                    uri: track.uri.clone(),
+                    label: track.name.clone(),
+                });
+            }
+        }
+    });
+    picked
+}
+
+fn paging_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: Locale,
+    label: &'static str,
+) -> bool {
+    theme::pill_button(ui, palette, &gettext(locale, label), false).clicked()
+}
+
+fn queue_paging<T>(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: Locale,
+    page: Page,
+    list: &crate::model::PagedList<T>,
+    online: bool,
+) -> Option<Action> {
+    if let Some(error) = &list.error {
+        ui.label(error);
+        return (online && paging_button(ui, palette, locale, "Try again"))
+            .then_some(Action::Reload(page));
+    }
+    if list.loading {
+        super::widgets::loading_row(ui, palette, locale);
+    } else if online {
+        if list.base_offset > 0 && paging_button(ui, palette, locale, "Show first songs") {
+            return Some(Action::Reload(page));
+        }
+        if list.can_load_more() && paging_button(ui, palette, locale, "Load more") {
+            return Some(Action::LoadMore(page));
+        }
+    } else if !list.loaded_once {
+        ui.label(gettext(locale, "You're offline"));
+    }
+    None
 }
 
 fn edit_playlist(app: &mut App, ui: &mut egui::Ui) {

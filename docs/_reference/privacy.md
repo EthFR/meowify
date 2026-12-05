@@ -14,6 +14,10 @@ current release.
 
 ## What stays on your computer
 
+- **Imported audio.** Files added through **On this device** are copied to
+  Spotifast's data folder. Spotifast plays those files locally and does not
+  upload them or add them to your Spotify library.
+
 - **Spotify sign-ins.** The grants Spotify issues when you sign in, and the
   reusable playback credential, are kept in the system credential store:
   Credential Manager on Windows, Keychain on macOS, and Secret Service on

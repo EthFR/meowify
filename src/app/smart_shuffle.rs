@@ -161,6 +161,7 @@ impl App {
             .filter(|track| {
                 track.uri != now.uri
                     && track.uri.starts_with("spotify:track:")
+                    && !self.settings.smart_shuffle_excluded.contains(&track.uri)
                     && !track.is_local
                     && track.is_playable != Some(false)
             });
@@ -312,6 +313,12 @@ impl App {
             .collect();
         excluded.insert(seed);
         excluded.insert(current);
+        excluded.extend(
+            self.settings
+                .smart_shuffle_excluded
+                .iter()
+                .map(String::as_str),
+        );
         excluded.extend(
             self.library
                 .liked

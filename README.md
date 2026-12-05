@@ -77,7 +77,10 @@ Spotify lyrics without changing players.
 | **Lyrics** | Spotify lyrics when the playback session is signed in, with LRCLIB as fallback. Temporary LRCLIB overloads retry and try search; older cached lyrics remain available during outages. |
 | **Spotify Connect** | Play on this computer or control playback on your other devices, including Google Cast speakers and groups. Cast devices appear as they are discovered; frequently and recently chosen outputs rise to the top. Remote volume keeps your chosen level while Spotify updates. |
 | **Queue** | Add songs to the queue, or choose **Play next** to put a song or selection first when playing on this computer. |
+| **Playlist tools** | Duplicate a playlist privately or export an M3U8 with Spotify links and copies of matching local audio. |
+| **Now Playing and timers** | Add and arrange Now Playing widgets, set a sleep timer, or start a timed Focus session with the player controls in view. |
 | **Themes** | Choose light, dark, system appearance, or custom colours, with one theme for light mode and one for dark mode that switch with the system. On Omarchy, follow your desktop theme, in the panel, selection and muted shades each theme defines ([details](https://spotifast.rocks/settings-and-files/#follow-an-omarchy-theme)). |
+| **Extensions** | Create local preset plugins for Now Playing and timers or build a color theme with the [Spotifast SDK](contrib/sdk/README.md). |
 | **Desktop controls** | Use keyboard shortcuts and media keys. Keep music playing from the tray when supported by your desktop and settings, and start Spotifast with your computer, with its window or in the tray. |
 | **Winamp mini player** | Use classic skins with an equalizer, playlist, and animated sound displays. |
 | **MilkDrop** | Watch music-reactive visuals in a separate window or full screen. See platform availability below. |
@@ -117,9 +120,11 @@ both using your computer's protected storage. See
 and [How it connects](https://spotifast.rocks/how-it-connects/) for the details.
 
 Use the **+** in Your Library to create a blank playlist or an **AI playlist**.
-AI creation needs an NVIDIA NIM API key in the `NVIDIA_API_KEY` environment
-variable when Spotifast starts. Open an editable playlist to add songs by
-search or Spotify track link. The player bar also has a **Compact lyrics** card.
+AI creation asks NVIDIA NIM for the songs, with an API key in the
+`NVIDIA_API_KEY` environment variable when Spotifast starts. Spotifast uses
+your authorized Spotify Web API access to match songs and create the playlist.
+Open an editable playlist
+to add songs by search or Spotify track link. The player bar also has a **Compact lyrics** card.
 Press Shuffle twice for **Smart Shuffle**, or select it from a playlist's
 **Mix** panel. The panel previews volume fades and saves transition settings
 for the built-in player.

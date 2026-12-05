@@ -7,7 +7,7 @@ use egui::{Align, Frame, Layout, Margin, Rect, UiBuilder};
 use crate::api::models::PlayableItem;
 use crate::app::App;
 use crate::i18n::{Locale, gettext};
-use crate::model::{Action, DragTrack, Loadable, QueueTab, RowContext};
+use crate::model::{Action, Dialog, DragTrack, Loadable, QueueTab, RowContext};
 use crate::theme::{self, Icon};
 
 use super::widgets::{self, TrackRow};
@@ -27,6 +27,9 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if save_button(ui, &palette, offer_save, app.locale) {
                 app.actions.push(Action::SaveQueueAsPlaylist);
+            }
+            if add_songs_button(ui, &palette, app.locale) {
+                open_song_picker(app);
             }
         });
     });
@@ -53,7 +56,13 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .fill(palette.panel)
+                .fill(if app.focus_until.is_some() {
+                    palette
+                        .panel
+                        .gamma_multiply(if palette.dark { 0.46 } else { 0.82 })
+                } else {
+                    palette.panel
+                })
                 .inner_margin(Margin::symmetric(12, 12)),
         );
     let response = panel.show_collapsible(ui, &mut expanded, |ui| {
@@ -74,6 +83,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         let mut picked = None;
         let mut close = false;
         let mut save = false;
+        let mut add = false;
         egui::Sides::new().shrink_left().show(
             ui,
             |ui| {
@@ -99,6 +109,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                 )
                 .clicked();
                 save = save_button(ui, &palette, offer_save, app.locale);
+                add = tab == QueueTab::Queue && add_songs_button(ui, &palette, app.locale);
             },
         );
         if let Some(tab) = picked {
@@ -109,6 +120,9 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         }
         if save {
             app.actions.push(Action::SaveQueueAsPlaylist);
+        }
+        if add {
+            open_song_picker(app);
         }
         ui.add_space(8.0);
         // Lazy load recents when tab becomes visible.
@@ -227,6 +241,7 @@ pub fn fullscreen_column(app: &mut App, ui: &mut egui::Ui) {
     let mut picked = None;
     let mut close = false;
     let mut save = false;
+    let mut add = false;
     egui::Sides::new().shrink_left().show(
         ui,
         |ui| {
@@ -252,6 +267,7 @@ pub fn fullscreen_column(app: &mut App, ui: &mut egui::Ui) {
             )
             .clicked();
             save = save_button(ui, &palette, offer_save, app.locale);
+            add = tab == QueueTab::Queue && add_songs_button(ui, &palette, app.locale);
         },
     );
     if let Some(tab) = picked {
@@ -262,6 +278,9 @@ pub fn fullscreen_column(app: &mut App, ui: &mut egui::Ui) {
     }
     if save {
         app.actions.push(Action::SaveQueueAsPlaylist);
+    }
+    if add {
+        open_song_picker(app);
     }
     ui.add_space(8.0);
     // Lazy load recents when tab becomes visible.
@@ -291,6 +310,28 @@ pub fn fullscreen_column(app: &mut App, ui: &mut egui::Ui) {
             QueueTab::Recents => recents_contents(app, ui),
         },
     );
+}
+
+fn add_songs_button(ui: &mut egui::Ui, palette: &theme::Palette, locale: Locale) -> bool {
+    theme::icon_button(
+        ui,
+        Icon::Plus,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext(locale, "Add songs"),
+    )
+    .clicked()
+}
+
+fn open_song_picker(app: &mut App) {
+    app.actions.push(Action::ShowDialog(Dialog::AddQueueSongs {
+        source: Default::default(),
+        collection: None,
+        query: String::new(),
+        request: None,
+        results: Loadable::NotLoaded,
+    }));
 }
 
 /// Saves the current and upcoming queue as a playlist.

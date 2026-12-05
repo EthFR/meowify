@@ -2260,8 +2260,10 @@ mod tests {
             vec![accessible_action(create, Action::Click, None)],
         );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
-        accessible_node(&tree, "New playlist", Role::Button);
-        let ai = accessible_node(&tree, "AI playlist", Role::Button);
+        for title in ["Playlist", "Mixed playlist", "Blend", "Folder", "Jam"] {
+            accessible_node(&tree, title, Role::Button);
+        }
+        let ai = accessible_node(&tree, "Prompted playlist", Role::Button);
         accessible_frame(
             &ctx,
             &mut app,
@@ -2306,6 +2308,7 @@ mod tests {
         app.open(Page::Playlist("pl1".into()));
         app.dialog = Some(Dialog::AddPlaylistSongs {
             playlist_id: "pl1".into(),
+            import_link: false,
             query: song.name.clone(),
             request: None,
             results: Loadable::Loaded(vec![song.clone()].into()),
@@ -2336,6 +2339,7 @@ mod tests {
         app.open(Page::Playlist("pl1".into()));
         app.dialog = Some(Dialog::AddPlaylistSongs {
             playlist_id: "pl1".into(),
+            import_link: true,
             query: format!("https://open.spotify.com/track/{id}"),
             request: None,
             results: Loadable::NotLoaded,
@@ -2353,6 +2357,40 @@ mod tests {
             app.backend.take_playlist_add_requests().as_slice(),
             [crate::backend::ApiRequest::AddToPlaylist { playlist_id, uris, .. }]
                 if playlist_id == "pl1" && uris == &[uri],
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn importing_a_playlist_adds_its_songs_in_order() {
+        use egui::accesskit::{Action, Role};
+        let (ctx, mut app) = accessible_app("playlist-import");
+        app.open(Page::Playlist("pl1".into()));
+        let songs = [track(101), track(102)];
+        let expected = songs
+            .iter()
+            .map(|song| song.uri.clone())
+            .collect::<Vec<_>>();
+        app.dialog = Some(Dialog::AddPlaylistSongs {
+            playlist_id: "pl1".into(),
+            import_link: true,
+            query: "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M".into(),
+            request: None,
+            results: Loadable::Loaded(songs.to_vec().into()),
+            add_error: None,
+        });
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let import = accessible_node(&tree, "Add all songs", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(import, Action::Click, None)],
+        );
+        assert!(matches!(
+            app.backend.take_playlist_add_requests().as_slice(),
+            [crate::backend::ApiRequest::AddToPlaylist { playlist_id, uris, .. }]
+                if playlist_id == "pl1" && uris == &expected,
         ));
         app.backend.shutdown();
     }
@@ -4501,6 +4539,402 @@ mod tests {
     }
 
     #[test]
+    fn now_playing_panel_can_minimize_hide_and_reopen() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("now-playing-panel");
+        app.show_now_playing_panel = true;
+        app.show_queue_panel = false;
+        app.show_lyrics_panel = false;
+        app.show_friends_panel = false;
+        let click = |app: &mut App, name: &str| {
+            accessible_frame(&ctx, app, vec![]);
+            let tree = accessible_frame(&ctx, app, vec![]);
+            let button = accessible_node(&tree, name, Role::Button);
+            accessible_frame(
+                &ctx,
+                app,
+                vec![accessible_action(button, AccessibleAction::Click, None)],
+            );
+        };
+        click(&mut app, "Minimize Now Playing");
+        assert!(app.now_playing_compact);
+        click(&mut app, "Expand Now Playing");
+        assert!(!app.now_playing_compact);
+        click(&mut app, "Hide Now Playing");
+        assert!(!app.show_now_playing_panel);
+        app.apply(Action::ToggleNowPlayingPanel, &ctx);
+        assert!(app.show_now_playing_panel);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn now_playing_widget_weights_control_display_order() {
+        use crate::settings::{NowPlayingWidget, NowPlayingWidgetWeight};
+        let (ctx, mut app) = accessible_app("now-playing-weights");
+        app.show_now_playing_panel = true;
+        app.show_queue_panel = false;
+        app.show_lyrics_panel = false;
+        app.show_friends_panel = false;
+        let positions = |app: &mut App| {
+            accessible_frame(&ctx, app, vec![]);
+            let tree = accessible_frame(&ctx, app, vec![]);
+            ["Open video in Spotify", "Spotify Jam guide"].map(|label| {
+                tree.nodes
+                    .iter()
+                    .find(|(_, node)| node.label() == Some(label))
+                    .and_then(|(_, node)| node.bounds())
+                    .unwrap_or_else(|| panic!("Missing widget {label}"))
+                    .y0
+            })
+        };
+        app.settings.now_playing_widgets = vec![
+            NowPlayingWidgetWeight {
+                widget: NowPlayingWidget::Video,
+                weight: 80,
+            },
+            NowPlayingWidgetWeight {
+                widget: NowPlayingWidget::Jam,
+                weight: 40,
+            },
+        ];
+        let [video, jam] = positions(&mut app);
+        assert!(video < jam);
+        app.settings.now_playing_widgets[1].weight = 100;
+        let [video, jam] = positions(&mut app);
+        assert!(jam < video);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn player_bar_exposes_timer_shortcuts_and_focus_button_uses_saved_duration() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("player-timer-shortcuts");
+        app.settings.focus_minutes = 11;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, "Playback options", Role::Button);
+        accessible_node(&tree, "Sleep timer", Role::Button);
+        let focus = accessible_node(&tree, "Focus mode", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(focus, AccessibleAction::Click, None)],
+        );
+        assert!(
+            app.focus_until
+                .unwrap()
+                .saturating_duration_since(std::time::Instant::now())
+                .as_secs()
+                >= 659
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn timer_settings_start_focus_and_restore_the_page() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("focus-timer");
+        app.open(Page::Settings);
+        app.settings.focus_minutes = 7;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let timers = accessible_node(&tree, "Timers", Role::Button);
+        let tree = accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(timers, AccessibleAction::Click, None)],
+        );
+        let sleep = accessible_node(&tree, "Start sleep timer", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(sleep, AccessibleAction::Click, None)],
+        );
+        assert!(app.sleep_until.is_some());
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let focus = accessible_node(&tree, "Start focus", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(focus, AccessibleAction::Click, None)],
+        );
+        let remaining = app
+            .focus_until
+            .unwrap()
+            .saturating_duration_since(std::time::Instant::now());
+        assert!((419..=420).contains(&remaining.as_secs()));
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let lyrics = accessible_node(&tree, "Live lyrics", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(lyrics, AccessibleAction::Click, None)],
+        );
+        assert!(app.show_focus_lyrics);
+        assert!(app.focus_until.is_some());
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, "Hide live lyrics", Role::Button);
+        let end = accessible_node(&tree, "End focus", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(end, AccessibleAction::Click, None)],
+        );
+        assert!(app.focus_until.is_none());
+        assert!(!app.show_focus_lyrics);
+        assert!(app.sleep_until.is_some());
+        assert_eq!(app.page(), &Page::Settings);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn focus_mode_opens_the_queue_and_adds_and_moves_songs() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("focus-queue");
+        let original = seed_queued_songs(&mut app);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        app.focus_until = Some(deadline);
+        app.show_queue_panel = false;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let queue = accessible_node(&tree, "Show queue", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(queue, AccessibleAction::Click, None)],
+        );
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let move_up = accessible_node(&tree, "Move up in queue", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(move_up, AccessibleAction::Click, None)],
+        );
+        assert_ne!(app.manual_queue, original);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let add = accessible_node(&tree, "Add songs", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(add, AccessibleAction::Click, None)],
+        );
+        let song = track(101);
+        assert!(matches!(app.dialog, Some(Dialog::AddQueueSongs { .. })));
+        if let Some(Dialog::AddQueueSongs { results, .. }) = &mut app.dialog {
+            *results = Loadable::Loaded(vec![song.clone()].into());
+        }
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let add = accessible_node(&tree, "Add", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(add, AccessibleAction::Click, None)],
+        );
+        assert_eq!(app.manual_queue.last(), Some(&song.uri));
+        assert_eq!(app.focus_until, Some(deadline));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn the_queue_picker_adds_a_song_from_a_playlist_and_an_album() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("queue-picker-collections");
+        let original = seed_queued_songs(&mut app);
+        let playlist_song = track(101);
+        let album_song = track(102);
+        app.playlist_pages.get_mut("pl1").unwrap().items.items = vec![PlaylistItem {
+            item: Some(PlayableItem::Track(playlist_song.clone())),
+            ..Default::default()
+        }];
+        app.album_pages.get_mut("alb0").unwrap().tracks.items = vec![album_song.clone()];
+        app.settings.sidebar_visible = false;
+        app.show_queue_panel = false;
+        app.open(Page::Queue);
+        let click = |app: &mut App, label: &str| {
+            accessible_frame(&ctx, app, vec![]);
+            let tree = accessible_frame(&ctx, app, vec![]);
+            let button = accessible_node(&tree, label, Role::Button);
+            accessible_frame(
+                &ctx,
+                app,
+                vec![accessible_action(button, AccessibleAction::Click, None)],
+            );
+        };
+        click(&mut app, "Add songs");
+        click(&mut app, "Playlists");
+        assert!(
+            matches!(
+                &app.dialog,
+                Some(Dialog::AddQueueSongs {
+                    source: crate::model::QueueSongSource::Playlists,
+                    ..
+                })
+            ),
+            "{:?}",
+            app.dialog
+        );
+        click(&mut app, &playlist(1).name);
+        assert!(
+            matches!(&app.dialog, Some(Dialog::AddQueueSongs { collection: Some((Page::Playlist(id), _)), .. }) if id == "pl1"),
+            "{:?}",
+            app.dialog
+        );
+        click(&mut app, "Add");
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, &playlist(2).name, Role::Button);
+        click(&mut app, "Albums");
+        click(&mut app, &album(0).name);
+        assert!(
+            matches!(&app.dialog, Some(Dialog::AddQueueSongs { collection: Some((Page::Album(id), _)), .. }) if id == "alb0"),
+            "{:?}",
+            app.dialog
+        );
+        click(&mut app, "Add");
+        assert_eq!(app.page(), &Page::Queue);
+        assert_eq!(
+            app.manual_queue,
+            [original, vec![playlist_song.uri, album_song.uri]].concat()
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn queue_search_results_grow_with_the_window() {
+        let (ctx, mut app) = accessible_app("queue-picker-resizes");
+        app.dialog = Some(Dialog::AddQueueSongs {
+            source: Default::default(),
+            collection: None,
+            query: "Songs".into(),
+            request: None,
+            results: Loadable::Loaded((1..40).map(track).collect::<Vec<_>>().into()),
+        });
+        let measure = |app: &mut App, height| {
+            accessible_frame_height(&ctx, app, vec![], height);
+            accessible_frame_height(&ctx, app, vec![], height);
+            let rect = app.dialog_rect.expect("picker is shown");
+            assert!(rect.top() >= 0.0 && rect.bottom() <= height);
+            rect.height()
+        };
+        let short = measure(&mut app, 435.0);
+        let tall = measure(&mut app, 850.0);
+        assert!(tall > short + 200.0, "{short} vs {tall}");
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn queue_picker_keeps_song_text_beside_each_add_button() {
+        let (ctx, mut app) = accessible_app("queue-picker-aligned-rows");
+        let songs = [track(101), track(102), track(103)];
+        app.dialog = Some(Dialog::AddQueueSongs {
+            source: Default::default(),
+            collection: None,
+            query: "songs".into(),
+            request: None,
+            results: Loadable::Loaded(songs.to_vec().into()),
+        });
+        view_frame_sized(
+            &ctx,
+            &mut app,
+            vec![],
+            App::frame_ui,
+            egui::vec2(1120.0, 760.0),
+        );
+        let text = view_frame_sized(
+            &ctx,
+            &mut app,
+            vec![],
+            App::frame_ui,
+            egui::vec2(1120.0, 760.0),
+        );
+        let positions: Vec<_> = songs
+            .iter()
+            .map(|song| {
+                let row = text
+                    .iter()
+                    .find(|(label, _)| label == &song.name)
+                    .expect("song title")
+                    .1;
+                assert!(
+                    text.iter().any(|(label, button)| label == "Add"
+                        && button.left() > row.right()
+                        && (row.center().y - button.center().y).abs() < 20.0),
+                    "the Add button should align with {}",
+                    song.name
+                );
+                row.top()
+            })
+            .collect();
+        assert!(
+            positions
+                .windows(2)
+                .all(|pair| (30.0..50.0).contains(&(pair[1] - pair[0])))
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn artwork_mini_player_opens_and_closes_without_switching_skins() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("artwork-mini-player");
+        let page = app.page().clone();
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let button = accessible_node(&tree, "Mini player", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(button, AccessibleAction::Click, None)],
+        );
+        assert!(app.show_mini_player && !app.settings.winamp_window);
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let close = accessible_node(&tree, "Close mini player", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(close, AccessibleAction::Click, None)],
+        );
+        assert!(!app.show_mini_player);
+        assert_eq!(app.page(), &page);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn focus_lyrics_use_large_type_on_wide_and_narrow_windows() {
+        for width in [680.0, 1280.0] {
+            let (ctx, mut app) = accessible_app(&format!("focus-large-lyrics-{width}"));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+            app.focus_until = Some(deadline);
+            app.show_focus_lyrics = true;
+            app.lyrics_uri = app.now_playing().map(|now| now.uri);
+            app.lyrics = Loadable::Loaded(Some(crate::lyrics::Lyrics {
+                lines: vec![crate::lyrics::Line {
+                    at_ms: Some(0),
+                    text: "A line to follow".into(),
+                }],
+                synced: true,
+                instrumental: false,
+            }));
+            let size = egui::vec2(width, 700.0);
+            view_frame_sized(&ctx, &mut app, vec![], App::frame_ui, size);
+            let text = view_frame_sized(&ctx, &mut app, vec![], App::frame_ui, size);
+            let (_, line) = text
+                .iter()
+                .find(|(label, _)| label == "A line to follow")
+                .expect("timed lyrics render in Focus Mode");
+            assert!(
+                line.height() >= 24.0,
+                "the line was only {} points tall",
+                line.height()
+            );
+            assert!(line.right() <= width);
+            assert_eq!(app.focus_until, Some(deadline));
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
     fn media_title_switches_between_all_four_sections() {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("media-title-menu");
@@ -4518,6 +4952,20 @@ mod tests {
                 &format!("Switch media section from {current}"),
                 Role::Button,
             );
+            if current == "Music" {
+                let home = accessible_node(&tree, "Home", Role::Button);
+                let top = |id| {
+                    tree.nodes
+                        .iter()
+                        .find(|(node, _)| *node == id)
+                        .unwrap()
+                        .1
+                        .bounds()
+                        .unwrap()
+                        .y0
+                };
+                assert!(top(button) < top(home), "the selector sits above Home");
+            }
             accessible_frame(
                 &ctx,
                 &mut app,
@@ -4535,6 +4983,40 @@ mod tests {
                 assert_eq!(app.search.filter, SearchFilter::Audiobooks);
             }
         }
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn extension_settings_install_apply_and_remove_an_sdk_preset() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("extension-sdk");
+        app.open(Page::Settings);
+        let click = |app: &mut App, label: &str| {
+            accessible_frame(&ctx, app, vec![]);
+            let tree = accessible_frame(&ctx, app, vec![]);
+            let button = accessible_node(&tree, label, Role::Button);
+            accessible_frame(
+                &ctx,
+                app,
+                vec![accessible_action(button, AccessibleAction::Click, None)],
+            );
+        };
+        click(&mut app, "Extensions");
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::new("extension-manifest-draft"),
+                include_str!("../contrib/sdk/focus-desk.json").to_owned(),
+            );
+        });
+        let old_duration = app.settings.focus_minutes;
+        click(&mut app, "Install plugin");
+        assert_eq!(app.settings.extensions.len(), 1);
+        assert_eq!(app.settings.focus_minutes, old_duration);
+        click(&mut app, "Apply preset");
+        assert_eq!(app.settings.focus_minutes, 45);
+        click(&mut app, "Remove plugin");
+        assert!(app.settings.extensions.is_empty());
+        assert_eq!(app.settings.focus_minutes, 45);
         app.backend.shutdown();
     }
 
@@ -5028,6 +5510,8 @@ mod tests {
         app.web_app = Some("test-client".into());
         let text = settings_text(&ctx, &mut app, "Account");
         assert!(text.iter().any(|text| text == "Spotifast registered"));
+        assert!(text.iter().any(|text| text == "Browser sign-in"));
+        assert!(text.iter().any(|text| text == "Spotify browser session"));
         assert!(!text.iter().any(|text| text == "Register Spotifast"));
         assert!(!text.iter().any(|text| text == "Setup guide"));
         app.backend.shutdown();
@@ -7491,6 +7975,15 @@ mod tests {
         text
     }
 
+    fn click_menu_entry(text: &[(String, egui::Rect)], label: &str) -> Vec<egui::Event> {
+        let rect = text
+            .iter()
+            .find(|(title, _)| title == label)
+            .unwrap_or_else(|| panic!("missing menu entry {label:?}"))
+            .1;
+        pointer_click(rect.center(), egui::PointerButton::Primary)
+    }
+
     #[test]
     fn choosing_a_language_redraws_the_interface_at_once_and_is_saved() {
         use crate::i18n::{Locale, gettext};
@@ -7941,9 +8434,9 @@ mod tests {
                     "Add to queue",
                     "Save to Liked Songs",
                     "Add to playlist",
-                    "Go to song radio",
-                    "Go to artist",
-                    "Go to album",
+                    "Song info",
+                    "Listening",
+                    "Share",
                 ][..],
                 "artist" => &["Play", "Follow"][..],
                 "album" => &[
@@ -7960,6 +8453,36 @@ mod tests {
                     "{kind} menu is missing {label}"
                 );
             }
+            let text = if kind == "track" {
+                for entry in [
+                    "Song details",
+                    "Go to song radio",
+                    "Copy link",
+                    "Sleep timer",
+                ] {
+                    assert!(
+                        !text.iter().any(|(title, _)| title == entry),
+                        "{entry} belongs in a submenu"
+                    );
+                }
+                search_frame(&ctx, &mut app, click_menu_entry(&text, "Song info"));
+                let text = search_frame(&ctx, &mut app, vec![]);
+                for entry in [
+                    "Song details",
+                    "Go to song radio",
+                    "Go to artist",
+                    "Go to album",
+                ] {
+                    assert!(
+                        text.iter().any(|(title, _)| title == entry),
+                        "Song info lacks {entry}"
+                    );
+                }
+                search_frame(&ctx, &mut app, click_menu_entry(&text, "Share"));
+                search_frame(&ctx, &mut app, vec![])
+            } else {
+                text
+            };
             let copy = text
                 .iter()
                 .find(|(text, _)| text == "Copy link")
@@ -8022,6 +8545,8 @@ mod tests {
                 !text.iter().any(|(text, _)| text == "Song title"),
                 "the copy entries stay inside the submenu"
             );
+            search_frame(&ctx, &mut app, click_menu_entry(&text, "Share"));
+            let text = search_frame(&ctx, &mut app, vec![]);
             let details = text
                 .iter()
                 .find(|(text, _)| text == "Copy details")
@@ -8117,6 +8642,8 @@ mod tests {
             };
             draw(&mut app, vec![]);
             let text = draw(&mut app, vec![]);
+            draw(&mut app, click_menu_entry(&text, "Share"));
+            let text = draw(&mut app, vec![]);
             let details = text.iter().find(|(text, _)| text == "Copy details");
             let Some((_, details)) = details else {
                 assert!(offered.is_empty(), "{case}: Copy details is missing");
@@ -8180,6 +8707,8 @@ mod tests {
             menu_text(&output)
         };
         draw(&mut app, vec![]);
+        let text = draw(&mut app, vec![]);
+        draw(&mut app, click_menu_entry(&text, "Song info"));
         let text = draw(&mut app, vec![]);
         let note = text
             .iter()
@@ -8490,6 +9019,13 @@ mod tests {
             liked_view,
         );
         let menu = view_frame(&ctx, &mut app, vec![], liked_view);
+        view_frame(
+            &ctx,
+            &mut app,
+            click_menu_entry(&menu, "Song info"),
+            liked_view,
+        );
+        let menu = view_frame(&ctx, &mut app, vec![], liked_view);
         let entry = menu
             .iter()
             .find(|(text, _)| text == "Add note")
@@ -8779,6 +9315,12 @@ mod tests {
                 "{section}: missing {label}"
             );
         }
+        let text = if crate::util::uri_kind(uri) == Some("track") {
+            view_frame(ctx, app, click_menu_entry(&text, "Share"), view);
+            view_frame(ctx, app, vec![], view)
+        } else {
+            text
+        };
         let copy = text
             .iter()
             .find(|(text, _)| text == "Copy link")
@@ -8899,6 +9441,17 @@ mod tests {
             played,
             Some((vec![chosen.uri().to_string()], chosen.uri().to_string())),
             "a search result is not a queue of the other results"
+        );
+        let tree = render(&mut app, vec![]);
+        let queue = accessible_node(&tree, "Add to queue", Role::Button);
+        app.actions.clear();
+        render(
+            &mut app,
+            vec![accessible_action(queue, AccessibleAction::Click, None)],
+        );
+        assert!(
+            matches!(app.actions.as_slice(), [crate::model::Action::AddToQueue { uri, .. }]
+            if songs.iter().any(|track| &track.uri == uri))
         );
         app.backend.shutdown();
     }
@@ -9046,7 +9599,7 @@ mod tests {
                 "Recently played".into(),
                 track(5).name,
                 track(5).uri,
-                vec!["Add to queue", "Add to playlist", "Go to song radio"],
+                vec!["Add to queue", "Add to playlist", "Song info"],
             ),
             (
                 "Your top artists".into(),
@@ -9367,7 +9920,7 @@ mod tests {
                             "{:?} is cut off at {size:?} in {state:?}",
                             text.galley.job.text
                         );
-                        if text.galley.job.text == "Spotifast" {
+                        if text.galley.job.text == "Meowify" {
                             title = Some(rect);
                         }
                     }
@@ -12891,8 +13444,8 @@ mod tests {
         // right under Liked Songs, between what were the first two
         // unpinned playlists.
         let mut dropped = false;
-        for step in 0..40 {
-            let pos = egui::pos2(120.0, 100.0 + step as f32 * 10.0);
+        for y in (100..680).step_by(2) {
+            let pos = egui::pos2(120.0, y as f32);
             egui::DragAndDrop::set_payload(
                 &ctx,
                 DragEntry {
@@ -13819,6 +14372,20 @@ mod tests {
             menu_text(&output)
         };
         // The unsorted menu offers positional moves and removal.
+        paint(&ctx, &mut app, &item, &unsorted, vec![]);
+        let painted = paint(&ctx, &mut app, &item, &unsorted, vec![]);
+        assert!(
+            !painted
+                .iter()
+                .any(|(label, _)| label == "Remove from this playlist")
+        );
+        paint(
+            &ctx,
+            &mut app,
+            &item,
+            &unsorted,
+            click_menu_entry(&painted, "This playlist"),
+        );
         let painted = paint(&ctx, &mut app, &item, &unsorted, vec![]);
         for label in ["Move up", "Move down", "Remove from this playlist"] {
             assert!(
@@ -13867,10 +14434,8 @@ mod tests {
         };
         let painted = paint(&ctx, &mut app, &item, &readonly, vec![]);
         assert!(
-            !painted
-                .iter()
-                .any(|(text, _)| text == "Remove from this playlist"),
-            "a read-only view must not offer removal"
+            !painted.iter().any(|(text, _)| text == "This playlist"),
+            "a read-only view must not offer an empty playlist submenu"
         );
         // The multi-select menu removes the whole selection by URI too.
         let songs = vec![PlayableItem::Track(track(0)), PlayableItem::Track(track(1))];
@@ -14483,6 +15048,8 @@ mod tests {
             pointer_click(row, egui::PointerButton::Secondary),
             view,
         );
+        let text = view_frame(&ctx, &mut app, vec![], view);
+        view_frame(&ctx, &mut app, click_menu_entry(&text, "Song info"), view);
         let text = view_frame(&ctx, &mut app, vec![], view);
         let radio = text
             .iter()

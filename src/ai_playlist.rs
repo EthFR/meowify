@@ -104,7 +104,7 @@ async fn prepare(spotify: &ApiClient, prompt: &str) -> Result<(String, Vec<Strin
                     .map(|track| track.uri)
             }))
         })
-        .buffered(4)
+        .buffered(2)
         .try_collect()
         .await?;
     let mut seen = HashSet::new();

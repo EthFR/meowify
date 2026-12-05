@@ -1,0 +1,13 @@
+{
+  "base": "dark",
+  "colors": {
+    "window": "#151821",
+    "panel": "#1a1e2a",
+    "surface": "#252b3a",
+    "text": "#eff2fa",
+    "secondary": "#bbc3d7",
+    "accent": "#b4a5ff",
+    "on_accent": "#161125",
+    "tint": "#52458936"
+  }
+}

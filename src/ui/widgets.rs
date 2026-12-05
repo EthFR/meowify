@@ -1186,6 +1186,63 @@ pub fn item_menu(
     item_menu_at(ui, app, item, context, index, None);
 }
 
+fn song_folders_for<'a>(
+    settings: &'a crate::settings::Settings,
+    context: &RowContext,
+) -> Option<(&'a str, &'a crate::settings::SongFolders)> {
+    let uri = match context {
+        RowContext::Context { uri, .. }
+        | RowContext::View {
+            context_uri: uri, ..
+        } => uri,
+        _ => return None,
+    };
+    let (id, folders) = settings
+        .playlist_song_folders
+        .get_key_value(uri.strip_prefix("spotify:playlist:")?)?;
+    (!folders.is_empty()).then_some((id.as_str(), folders))
+}
+
+fn song_folder_menu(ui: &mut Ui, app: &mut App, context: &RowContext, uris: &[String]) {
+    let Some((playlist, folders)) = song_folders_for(&app.settings, context) else {
+        return;
+    };
+    if uris.is_empty() {
+        return;
+    }
+    let palette = app.palette;
+    let locale = app.locale;
+    menu_submenu(
+        ui,
+        &palette,
+        Some(Icon::ListMusic),
+        &gettext(locale, "Song folders"),
+        |ui| {
+            for (name, members) in folders {
+                let included = uris.iter().all(|uri| members.contains(uri));
+                let label = if included {
+                    gettext(locale, "Remove from {name}").replace("{name}", name)
+                } else {
+                    gettext(locale, "Add to {name}").replace("{name}", name)
+                };
+                if menu_item(
+                    ui,
+                    &palette,
+                    Some(if included { Icon::Minus } else { Icon::Plus }),
+                    &label,
+                ) {
+                    app.actions.push(Action::SetSongFolderMembers {
+                        playlist: playlist.into(),
+                        name: name.clone(),
+                        uris: uris.to_vec(),
+                        include: !included,
+                    });
+                }
+            }
+        },
+    );
+}
+
 /// [`item_menu`] for a playlist row at `position`, so removing it removes
 /// that copy of a song the list holds more than once.
 fn item_menu_at(
@@ -1243,19 +1300,6 @@ fn item_menu_at(
         });
     }
     if item.is_track() {
-        if let PlayableItem::Track(track) = item
-            && track.uri.starts_with("spotify:track:")
-            && menu_item(
-                ui,
-                &palette,
-                Some(Icon::Info),
-                &gettext(locale, "Song details"),
-            )
-        {
-            app.actions
-                .push(Action::OpenSongDetails(Box::new(track.clone())));
-        }
-        note_menu_item(ui, app, &uri, &label);
         let saved = app.is_saved(&uri).unwrap_or(false);
         let (icon, text) = if saved {
             (
@@ -1277,6 +1321,116 @@ fn item_menu_at(
     ) {
         app.actions.push(Action::ToggleSaved(uri.clone()));
     }
+    menu_separator(ui, &palette);
+    playlist_song_menu(ui, app, item, context, index, position, &uri);
+    song_info_menu(ui, app, item, &uri, &label);
+    menu_submenu(
+        ui,
+        &palette,
+        Some(Icon::Clock),
+        &gettext(locale, "Listening"),
+        |ui| {
+            ui.set_min_width(220.0);
+            if uri.starts_with("spotify:track:") {
+                let label = if app.settings.smart_shuffle_excluded.contains(&uri) {
+                    gettext(locale, "Include in Smart Shuffle")
+                } else {
+                    gettext(locale, "Exclude from Smart Shuffle")
+                };
+                if menu_item(ui, &palette, Some(Icon::EyeOff), &label) {
+                    app.actions
+                        .push(Action::ToggleSmartShuffleExclusion(uri.clone()));
+                }
+            }
+            spotify_social_menu(ui, app, Some(&uri));
+            focus_timer_menu_item(ui, app);
+            sleep_timer_menu(ui, app);
+        },
+    );
+    menu_submenu(
+        ui,
+        &palette,
+        Some(Icon::ExternalLink),
+        &gettext(locale, "Share"),
+        |ui| {
+            ui.set_min_width(220.0);
+            if menu_item(
+                ui,
+                &palette,
+                Some(Icon::Copy),
+                &gettext(locale, "Copy link"),
+            ) {
+                app.actions.push(Action::CopyLink(uri.clone()));
+            }
+            let spotify_item = matches!(crate::util::uri_kind(&uri), Some("track" | "episode"));
+            if spotify_item && menu_item(ui, &palette, None, &gettext(locale, "Copy Spotify URI")) {
+                app.actions.push(Action::CopyText(uri.clone()));
+            }
+            if let PlayableItem::Track(track) = item {
+                let artists = track.artist_names();
+                let has_title = !track.name.is_empty();
+                let has_artists = !artists.is_empty();
+                if has_title || has_artists {
+                    menu_submenu(
+                        ui,
+                        &palette,
+                        Some(Icon::Copy),
+                        &gettext(locale, "Copy details"),
+                        |ui| {
+                            ui.set_min_width(200.0);
+                            ui.set_max_width(300.0);
+                            if has_title
+                                && menu_item(ui, &palette, None, &gettext(locale, "Song title"))
+                            {
+                                app.actions.push(Action::CopyText(track.name.clone()));
+                            }
+                            if has_artists
+                                && menu_item(ui, &palette, None, &gettext(locale, "Artist"))
+                            {
+                                app.actions.push(Action::CopyText(artists.clone()));
+                            }
+                            if has_title
+                                && has_artists
+                                && menu_item(
+                                    ui,
+                                    &palette,
+                                    None,
+                                    &gettext(locale, "Artist and song title"),
+                                )
+                            {
+                                app.actions
+                                    .push(Action::CopyText(format!("{artists} - {}", track.name)));
+                            }
+                        },
+                    );
+                }
+            }
+            if menu_item(
+                ui,
+                &palette,
+                Some(Icon::ExternalLink),
+                &gettext(locale, "Open in Spotify"),
+            ) {
+                app.actions.push(Action::OpenInSpotify(uri.clone()));
+            }
+            if matches!(crate::util::uri_kind(&uri), Some("track" | "episode")) {
+                spotify_download_help(ui, app);
+            }
+        },
+    );
+}
+
+fn playlist_song_menu(
+    ui: &mut Ui,
+    app: &mut App,
+    item: &PlayableItem,
+    context: Option<&RowContext>,
+    index: Option<usize>,
+    position: Option<u32>,
+    uri: &str,
+) {
+    let palette = app.palette;
+    let locale = app.locale;
     // Removal names the row's song and position, so it stays available on
     // a sorted or filtered view. Moves are positional, so they stay on the unsorted
     // context only, where screen positions match server positions.
@@ -1291,48 +1445,6 @@ fn item_menu_at(
         }) => Some((playlist_id, false)),
         _ => None,
     };
-    if let Some((playlist_id, can_move)) = editable {
-        if can_move && let Some(index) = index {
-            if index > 0
-                && menu_item(
-                    ui,
-                    &palette,
-                    Some(Icon::ChevronUp),
-                    &gettext(locale, "Move up"),
-                )
-            {
-                app.actions.push(Action::MoveInPlaylist {
-                    playlist_id: playlist_id.clone(),
-                    from: index as u32,
-                    to: index as u32 - 1,
-                });
-            }
-            if menu_item(
-                ui,
-                &palette,
-                Some(Icon::ChevronDown),
-                &gettext(locale, "Move down"),
-            ) {
-                app.actions.push(Action::MoveInPlaylist {
-                    playlist_id: playlist_id.clone(),
-                    from: index as u32,
-                    to: index as u32 + 2,
-                });
-            }
-        }
-        if menu_item(
-            ui,
-            &palette,
-            Some(Icon::Minus),
-            &gettext(locale, "Remove from this playlist"),
-        ) {
-            app.actions.push(Action::RemoveFromPlaylist {
-                playlist_id: playlist_id.clone(),
-                uris: vec![uri.clone()],
-                positions: position.into_iter().collect(),
-            });
-        }
-    }
     // Spotify's own mixes hide a song for this listener without removing
     // it from anyone's copy (#779).
     let hide_in = match context {
@@ -1342,141 +1454,330 @@ fn item_menu_at(
     }
     .filter(|playlist| item.is_track() && app.can_hide_in(playlist))
     .cloned();
-    if let Some(playlist_uri) = hide_in {
-        let hidden = app.hidden_in(&playlist_uri, &uri);
-        let (icon, text) = if hidden {
-            (Icon::Eye, gettext(locale, "Show in this playlist"))
-        } else {
-            (Icon::EyeOff, gettext(locale, "Hide in this playlist"))
-        };
-        if menu_item(ui, &palette, Some(icon), &text) {
-            app.actions.push(Action::SetHiddenInPlaylist {
-                playlist_uri,
-                track_uri: uri.clone(),
-                hidden: !hidden,
-            });
-        }
+    let has_folders =
+        context.is_some_and(|context| song_folders_for(&app.settings, context).is_some());
+    if editable.is_none() && hide_in.is_none() && !has_folders {
+        return;
     }
-    menu_separator(ui, &palette);
-    match item {
-        PlayableItem::Track(track) => {
-            if menu_item(
-                ui,
-                &palette,
-                Some(Icon::Radio),
-                &gettext(locale, "Go to song radio"),
-            ) {
-                app.actions.push(Action::OpenSongRadio {
-                    uri: uri.clone(),
-                    track: Box::new(track.clone()),
-                });
-            }
-            let artists: Vec<&ArtistRef> = track
-                .artists
-                .iter()
-                .filter(|artist| artist.id.is_some())
-                .collect();
-            if artists.len() == 1 {
-                if menu_item(
-                    ui,
-                    &palette,
-                    Some(Icon::User),
-                    &gettext(locale, "Go to artist"),
-                ) {
-                    app.actions.push(Action::Open(Page::Artist(
-                        artists[0].id.clone().unwrap_or_default(),
-                    )));
-                }
-            } else if artists.len() > 1 {
-                let label = gettext(locale, "Go to artist");
-                menu_submenu(ui, &palette, Some(Icon::User), &label, |ui| {
-                    ui.set_min_width(200.0);
-                    for artist in &artists {
-                        if menu_item(ui, &palette, Some(Icon::User), &artist.name) {
-                            app.actions.push(Action::Open(Page::Artist(
-                                artist.id.clone().unwrap_or_default(),
-                            )));
-                        }
-                    }
-                });
-            }
-            if let Some(album) = &track.album
-                && !album.id.is_empty()
-                && menu_item(
-                    ui,
-                    &palette,
-                    Some(Icon::Disc),
-                    &gettext(locale, "Go to album"),
-                )
-            {
-                app.actions
-                    .push(Action::Open(Page::Album(album.id.clone())));
-            }
-        }
-        PlayableItem::Episode(episode) => {
-            if let Some(show) = &episode.show
-                && menu_item(
-                    ui,
-                    &palette,
-                    Some(Icon::Mic),
-                    &gettext(locale, "Go to podcast"),
-                )
-            {
-                app.actions.push(Action::Open(Page::Show(show.id.clone())));
-            }
-        }
-    }
-    menu_separator(ui, &palette);
-    if menu_item(
+    menu_submenu(
         ui,
         &palette,
-        Some(Icon::Copy),
-        &gettext(locale, "Copy link"),
-    ) {
-        app.actions.push(Action::CopyLink(uri.clone()));
-    }
-    if let PlayableItem::Track(track) = item {
-        let artists = track.artist_names();
-        let has_title = !track.name.is_empty();
-        let has_artists = !artists.is_empty();
-        if has_title || has_artists {
-            menu_submenu(
-                ui,
-                &palette,
-                Some(Icon::Copy),
-                &gettext(locale, "Copy details"),
-                |ui| {
-                    ui.set_min_width(200.0);
-                    ui.set_max_width(300.0);
-                    if has_title && menu_item(ui, &palette, None, &gettext(locale, "Song title")) {
-                        app.actions.push(Action::CopyText(track.name.clone()));
-                    }
-                    if has_artists && menu_item(ui, &palette, None, &gettext(locale, "Artist")) {
-                        app.actions.push(Action::CopyText(artists.clone()));
-                    }
-                    if has_title
-                        && has_artists
+        Some(Icon::ListMusic),
+        &gettext(locale, "This playlist"),
+        |ui| {
+            ui.set_min_width(220.0);
+            if let Some(context) = context {
+                song_folder_menu(ui, app, context, &[uri.to_owned()]);
+            }
+            if let Some((playlist_id, can_move)) = editable {
+                if can_move && let Some(index) = index {
+                    if index > 0
                         && menu_item(
                             ui,
                             &palette,
-                            None,
-                            &gettext(locale, "Artist and song title"),
+                            Some(Icon::ChevronUp),
+                            &gettext(locale, "Move up"),
                         )
                     {
-                        app.actions
-                            .push(Action::CopyText(format!("{artists} - {}", track.name)));
+                        app.actions.push(Action::MoveInPlaylist {
+                            playlist_id: playlist_id.clone(),
+                            from: index as u32,
+                            to: index as u32 - 1,
+                        });
                     }
-                },
-            );
-        }
+                    if menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::ChevronDown),
+                        &gettext(locale, "Move down"),
+                    ) {
+                        app.actions.push(Action::MoveInPlaylist {
+                            playlist_id: playlist_id.clone(),
+                            from: index as u32,
+                            to: index as u32 + 2,
+                        });
+                    }
+                }
+                if menu_item(
+                    ui,
+                    &palette,
+                    Some(Icon::Minus),
+                    &gettext(locale, "Remove from this playlist"),
+                ) {
+                    app.actions.push(Action::RemoveFromPlaylist {
+                        playlist_id: playlist_id.clone(),
+                        uris: vec![uri.to_owned()],
+                        positions: position.into_iter().collect(),
+                    });
+                }
+            }
+            if let Some(playlist_uri) = hide_in {
+                let hidden = app.hidden_in(&playlist_uri, uri);
+                let (icon, text) = if hidden {
+                    (Icon::Eye, gettext(locale, "Show in this playlist"))
+                } else {
+                    (Icon::EyeOff, gettext(locale, "Hide in this playlist"))
+                };
+                if menu_item(ui, &palette, Some(icon), &text) {
+                    app.actions.push(Action::SetHiddenInPlaylist {
+                        playlist_uri,
+                        track_uri: uri.to_owned(),
+                        hidden: !hidden,
+                    });
+                }
+            }
+        },
+    );
+}
+
+fn song_info_menu(ui: &mut Ui, app: &mut App, item: &PlayableItem, uri: &str, label: &str) {
+    let palette = app.palette;
+    let locale = app.locale;
+    if matches!(item, PlayableItem::Episode(episode) if episode.show.is_none()) {
+        return;
     }
-    if menu_item(
+    let heading = if item.is_track() {
+        gettext(locale, "Song info")
+    } else {
+        gettext(locale, "Episode info")
+    };
+    menu_submenu(ui, &palette, Some(Icon::Info), &heading, |ui| {
+        ui.set_min_width(220.0);
+        match item {
+            PlayableItem::Track(track) => {
+                if uri.starts_with("spotify:track:")
+                    && menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Info),
+                        &gettext(locale, "Song details"),
+                    )
+                {
+                    app.actions
+                        .push(Action::OpenSongDetails(Box::new(track.clone())));
+                }
+                note_menu_item(ui, app, uri, label);
+                if menu_item(
+                    ui,
+                    &palette,
+                    Some(Icon::Radio),
+                    &gettext(locale, "Go to song radio"),
+                ) {
+                    app.actions.push(Action::OpenSongRadio {
+                        uri: uri.to_owned(),
+                        track: Box::new(track.clone()),
+                    });
+                }
+                let artists: Vec<&ArtistRef> = track
+                    .artists
+                    .iter()
+                    .filter(|artist| artist.id.is_some())
+                    .collect();
+                if artists.len() == 1 {
+                    if menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::User),
+                        &gettext(locale, "Go to artist"),
+                    ) {
+                        app.actions.push(Action::Open(Page::Artist(
+                            artists[0].id.clone().unwrap_or_default(),
+                        )));
+                    }
+                } else if artists.len() > 1 {
+                    let label = gettext(locale, "Go to artist");
+                    menu_submenu(ui, &palette, Some(Icon::User), &label, |ui| {
+                        ui.set_min_width(200.0);
+                        for artist in &artists {
+                            if menu_item(ui, &palette, Some(Icon::User), &artist.name) {
+                                app.actions.push(Action::Open(Page::Artist(
+                                    artist.id.clone().unwrap_or_default(),
+                                )));
+                            }
+                        }
+                    });
+                }
+                if let Some(album) = &track.album
+                    && !album.id.is_empty()
+                    && menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Disc),
+                        &gettext(locale, "Go to album"),
+                    )
+                {
+                    app.actions
+                        .push(Action::Open(Page::Album(album.id.clone())));
+                }
+                if uri.starts_with("spotify:track:")
+                    && menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Info),
+                        &gettext(locale, "View credits"),
+                    )
+                {
+                    app.actions
+                        .push(Action::ShowDialog(Dialog::SongCredits(Box::new(
+                            track.clone(),
+                        ))));
+                }
+            }
+            PlayableItem::Episode(episode) => {
+                if let Some(show) = &episode.show
+                    && menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Mic),
+                        &gettext(locale, "Go to podcast"),
+                    )
+                {
+                    app.actions.push(Action::Open(Page::Show(show.id.clone())));
+                }
+            }
+        }
+    });
+}
+
+pub(super) fn focus_timer_action(app: &App) -> Action {
+    let minutes = app.settings.focus_minutes.clamp(
+        *crate::settings::TIMER_MINUTES.start(),
+        *crate::settings::TIMER_MINUTES.end(),
+    );
+    Action::SetFocusTimer(
+        app.focus_until
+            .is_none()
+            .then(|| std::time::Duration::from_secs(u64::from(minutes) * 60)),
+    )
+}
+
+pub(super) fn focus_timer_menu_item(ui: &mut Ui, app: &mut App) {
+    let label = gettext(
+        app.locale,
+        if app.focus_until.is_some() {
+            "End focus"
+        } else {
+            "Focus mode"
+        },
+    );
+    if menu_item(ui, &app.palette, Some(Icon::Target), &label) {
+        app.actions.push(focus_timer_action(app));
+    }
+}
+
+pub(super) fn spotify_social_menu(ui: &mut Ui, app: &mut App, uri: Option<&str>) {
+    let locale = app.locale;
+    let palette = app.palette;
+    menu_submenu(
         ui,
         &palette,
-        Some(Icon::ExternalLink),
-        &gettext(locale, "Open in Spotify"),
-    ) {
-        app.actions.push(Action::OpenInSpotify(uri));
+        Some(Icon::Users),
+        &gettext(locale, "Spotify Jam & Messages"),
+        |ui| {
+            let label = if uri.is_some() {
+                "Open item in Spotify"
+            } else {
+                "Open Spotify"
+            };
+            if menu_item(
+                ui,
+                &palette,
+                Some(Icon::ExternalLink),
+                &gettext(locale, label),
+            ) {
+                app.actions.push(uri.map_or_else(
+                    || Action::OpenUrl("https://open.spotify.com/".into()),
+                    |uri| Action::OpenInSpotify(uri.to_owned()),
+                ));
+            }
+            let id = ui.make_persistent_id("spotify-jam-invitation");
+            let mut invite = ui
+                .data(|data| data.get_temp::<String>(id))
+                .unwrap_or_default();
+            ui.add(
+                egui::TextEdit::singleline(&mut invite)
+                    .id(id)
+                    .hint_text(gettext(locale, "Paste a Spotify Jam invite"))
+                    .desired_width(206.0)
+                    .char_limit(2048),
+            );
+            let invite_url = crate::link::jam_invitation(&invite);
+            if ui
+                .add_enabled(
+                    invite_url.is_some(),
+                    egui::Button::new(gettext(locale, "Open Jam invite")),
+                )
+                .clicked()
+                && let Some(invite_url) = invite_url
+            {
+                app.actions.push(Action::OpenUrl(invite_url.into()));
+                invite.clear();
+                ui.close();
+            }
+            ui.data_mut(|data| data.insert_temp(id, invite));
+            for (label, url) in [
+                (
+                    "Start or join a Jam",
+                    "https://support.spotify.com/us/article/jam/",
+                ),
+                (
+                    "How to use Spotify Messages",
+                    "https://support.spotify.com/us/article/messages/",
+                ),
+            ] {
+                if menu_item(
+                    ui,
+                    &palette,
+                    Some(Icon::ExternalLink),
+                    &gettext(locale, label),
+                ) {
+                    app.actions.push(Action::OpenUrl(url.into()));
+                }
+            }
+        },
+    );
+}
+
+pub(super) fn sleep_timer_menu(ui: &mut Ui, app: &mut App) {
+    let locale = app.locale;
+    let palette = app.palette;
+    menu_submenu(
+        ui,
+        &palette,
+        Some(Icon::Clock),
+        &gettext(locale, "Sleep timer"),
+        |ui| sleep_timer_choices(ui, app),
+    );
+}
+
+pub(super) fn sleep_timer_choices(ui: &mut Ui, app: &mut App) {
+    let locale = app.locale;
+    let palette = app.palette;
+    let mut minutes = vec![5, 10, 15, 30, 45, 60];
+    minutes.push(app.settings.sleep_minutes.clamp(
+        *crate::settings::TIMER_MINUTES.start(),
+        *crate::settings::TIMER_MINUTES.end(),
+    ));
+    minutes.sort_unstable();
+    minutes.dedup();
+    for minutes in minutes {
+        let label = gettext(locale, "{minutes} minutes").replace("{minutes}", &minutes.to_string());
+        if menu_item(ui, &palette, None, &label) {
+            app.actions
+                .push(Action::SetSleepTimer(Some(std::time::Duration::from_secs(
+                    u64::from(minutes) * 60,
+                ))));
+        }
+    }
+    if app.sleep_until.is_some()
+        && menu_item(
+            ui,
+            &palette,
+            Some(Icon::X),
+            &gettext(locale, "Turn off sleep timer"),
+        )
+    {
+        app.actions.push(Action::SetSleepTimer(None));
     }
 }
 
@@ -1582,6 +1883,64 @@ pub fn context_menu_items(
         }
     }
     menu_separator(ui, &palette);
+    if kind == "playlist"
+        && let Some(id) = util::uri_id(uri)
+    {
+        for (label, icon, duplicate) in [
+            ("Duplicate playlist", Icon::Copy, true),
+            ("Download playlist file", Icon::Download, false),
+        ] {
+            if !app.playlist_transfer_busy
+                && menu_item(ui, &palette, Some(icon), &gettext(locale, label))
+            {
+                app.actions.push(Action::TransferPlaylist {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    duplicate,
+                });
+            }
+        }
+        if !app.settings.local_library_folders.is_empty() {
+            menu_submenu(
+                ui,
+                &palette,
+                Some(Icon::Library),
+                &gettext(locale, "Library folders"),
+                |ui| {
+                    for (name, playlists) in &app.settings.local_library_folders {
+                        let included = playlists.contains(uri);
+                        let label = if included {
+                            gettext(locale, "Remove from {name}").replace("{name}", name)
+                        } else {
+                            gettext(locale, "Add to {name}").replace("{name}", name)
+                        };
+                        if menu_item(
+                            ui,
+                            &palette,
+                            Some(if included { Icon::Minus } else { Icon::Plus }),
+                            &label,
+                        ) {
+                            app.actions.push(Action::SetLibraryFolderMember {
+                                name: name.clone(),
+                                uri: uri.into(),
+                                include: !included,
+                            });
+                        }
+                    }
+                },
+            );
+        }
+        menu_submenu(
+            ui,
+            &palette,
+            Some(Icon::ListMusic),
+            &gettext(locale, "New song folder"),
+            |ui| {
+                super::collection::new_song_folder(app, ui, id);
+            },
+        );
+        spotify_social_menu(ui, app, Some(uri));
+    }
     let radio = match kind {
         "playlist" => Some(gettext(locale, "Go to playlist radio")),
         "album" => Some(gettext(locale, "Go to album radio")),
@@ -1610,6 +1969,22 @@ pub fn context_menu_items(
         &gettext(locale, "Open in Spotify"),
     ) {
         app.actions.push(Action::OpenInSpotify(uri.to_string()));
+    }
+    if matches!(kind, "album" | "playlist" | "show") {
+        spotify_download_help(ui, app);
+    }
+}
+
+fn spotify_download_help(ui: &mut Ui, app: &mut App) {
+    if menu_item(
+        ui,
+        &app.palette,
+        Some(Icon::ExternalLink),
+        &gettext(app.locale, "How to download in Spotify"),
+    ) {
+        app.actions.push(Action::OpenUrl(
+            "https://support.spotify.com/us/article/listen-offline/".to_owned(),
+        ));
     }
 }
 
@@ -1700,6 +2075,7 @@ struct Columns {
     added: f32,
     plays: f32,
     heart: f32,
+    queue: f32,
     duration: f32,
     more: f32,
 }
@@ -1712,7 +2088,7 @@ fn plays_fit(width: f32) -> bool {
     width > 560.0
 }
 
-fn columns(width: f32, row: &TrackRow<'_>) -> Columns {
+fn columns(width: f32, row: &TrackRow<'_>, show_queue: bool) -> Columns {
     let extra_wide = width > 920.0;
     let wide = width > 760.0;
     let medium = width > 560.0;
@@ -1744,8 +2120,37 @@ fn columns(width: f32, row: &TrackRow<'_>) -> Columns {
             0.0
         },
         heart: if row.compact { 0.0 } else { 36.0 },
+        queue: if show_queue { 36.0 } else { 0.0 },
         duration: if row.compact { 44.0 } else { 56.0 },
         more: if row.compact { 0.0 } else { 36.0 },
+    }
+}
+
+fn playing_bar_heights(seconds: f64) -> [f32; 3] {
+    // Different periods keep the bars from breathing in unison.
+    [(0.78, 0.2), (1.03, 2.1), (0.89, 4.3)].map(|(period, phase)| {
+        let wave = (seconds * std::f64::consts::TAU / period + phase).sin();
+        3.0 + 13.0 * (0.5 + 0.5 * wave) as f32
+    })
+}
+
+fn paint_playing_bars(ui: &Ui, cell: Rect, color: Color32) {
+    if !ui.is_rect_visible(cell) {
+        return;
+    }
+    let heights = if crate::motion::reduced(ui.ctx()) {
+        [8.0, 16.0, 11.0]
+    } else {
+        theme::repaint_after(ui.ctx(), std::time::Duration::from_millis(16));
+        playing_bar_heights(ui.input(|input| input.time))
+    };
+    let center = cell.center();
+    for (offset, height) in [-4.5, 0.0, 4.5].into_iter().zip(heights) {
+        let rect = Rect::from_min_size(
+            pos2(center.x + offset - 1.1, center.y + 8.0 - height),
+            vec2(2.2, height),
+        );
+        ui.painter().rect_filled(rect, CornerRadius::same(1), color);
     }
 }
 
@@ -1757,11 +2162,24 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) -> Option<RowPic
     track_row_response(ui, app, row).1
 }
 
+pub(crate) fn search_track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
+    track_row_with_actions(ui, app, row, true);
+}
+
 /// Also exposes the row body so a collection can navigate between whole songs.
 pub(crate) fn track_row_response(
     ui: &mut Ui,
     app: &mut App,
     row: TrackRow<'_>,
+) -> (egui::Response, Option<RowPick>) {
+    track_row_with_actions(ui, app, row, false)
+}
+
+fn track_row_with_actions(
+    ui: &mut Ui,
+    app: &mut App,
+    row: TrackRow<'_>,
+    show_queue: bool,
 ) -> (egui::Response, Option<RowPick>) {
     // Virtual lists reuse the visible slots as they scroll. Keep focus and
     // accessibility actions attached to the song and its occurrence instead.
@@ -1778,7 +2196,7 @@ pub(crate) fn track_row_response(
             .unwrap_or(row.index),
     ));
     ui.scope_builder(UiBuilder::new().id(id), |ui| {
-        track_row_contents(ui, app, row)
+        track_row_contents(ui, app, row, show_queue)
     })
     .inner
 }
@@ -1787,6 +2205,7 @@ fn track_row_contents(
     ui: &mut Ui,
     app: &mut App,
     row: TrackRow<'_>,
+    show_queue: bool,
 ) -> (egui::Response, Option<RowPick>) {
     let palette = app.palette;
     let row_height = if row.thin {
@@ -1903,6 +2322,7 @@ fn track_row_contents(
     let cols = columns(
         width - if queue_move { queue_move_width } else { 0.0 },
         &row,
+        show_queue,
     );
     let painter = ui.painter().clone();
     let mut x = rect.left() + 8.0;
@@ -1925,7 +2345,7 @@ fn track_row_contents(
             };
             theme::paint_icon(ui, icon, cell, 14.0, palette.text);
         } else if playing {
-            theme::paint_icon(ui, Icon::AudioLines, cell, 16.0, palette.accent);
+            paint_playing_bars(ui, cell, palette.accent);
         } else {
             let color = if is_current {
                 palette.accent
@@ -1991,12 +2411,12 @@ fn track_row_contents(
                 theme::paint_icon(ui, icon, cover_rect, 16.0, Color32::WHITE);
             } else if playing {
                 scrim(110);
-                theme::paint_icon(ui, Icon::AudioLines, cover_rect, 16.0, palette.accent);
+                paint_playing_bars(ui, cover_rect, palette.accent);
             }
         }
         x += cols.cover;
     }
-    let right_fixed = cols.heart + cols.duration + cols.more + 8.0;
+    let right_fixed = cols.heart + cols.queue + cols.duration + cols.more + 8.0;
     let text_right =
         rect.right() - right_fixed - cols.plays - cols.added - cols.added_by - cols.album;
     let title_rect = Rect::from_min_max(
@@ -2316,6 +2736,35 @@ fn track_row_contents(
         x += cols.heart;
     }
 
+    if cols.queue > 0.0 {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.queue, row_height));
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .id_salt("search-queue")
+                .max_rect(cell)
+                .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+        );
+        if row.item.uri().is_empty() || !app.can_queue(row.item.uri()) {
+            child.disable();
+        }
+        if theme::icon_button(
+            &mut child,
+            Icon::ListEnd,
+            16.0,
+            palette.secondary,
+            palette.text,
+            &gettext(app.locale, "Add to queue"),
+        )
+        .clicked()
+        {
+            app.actions.push(Action::AddToQueue {
+                uri: row.item.uri().to_owned(),
+                label: row.item.name().to_owned(),
+            });
+        }
+        x += cols.queue;
+    }
+
     // Duration.
     let duration_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.duration, row_height));
     painter.text(
@@ -2466,6 +2915,12 @@ fn track_row_contents(
                     _ => None,
                 };
                 picked_menu(ui, app, row.picked_songs, row.picked_positions, editable);
+                let uris: Vec<_> = row
+                    .picked_songs
+                    .iter()
+                    .map(|item| item.uri().to_owned())
+                    .collect();
+                song_folder_menu(ui, app, row.context, &uris);
             } else {
                 item_menu_at(
                     ui,
@@ -3428,6 +3883,10 @@ pub(super) fn add_song_row(
     added: bool,
 ) -> bool {
     let mut clicked = false;
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+    let mut row_ui = ui.new_child(UiBuilder::new().max_rect(row));
+    row_ui.set_clip_rect(ui.clip_rect().intersect(row));
+    let ui = &mut row_ui;
     ui.push_id(&track.uri, |ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let label = if added {
@@ -4310,6 +4769,21 @@ mod tests {
     use crate::model::{Action, Page};
     use crate::paths::AppDirs;
     use crate::settings::Settings;
+
+    #[test]
+    fn three_playing_bars_change_height_independently() {
+        let first = playing_bar_heights(0.0);
+        let later = playing_bar_heights(0.2);
+        assert_ne!(first, later);
+        assert!(
+            first
+                .into_iter()
+                .chain(later)
+                .all(|height| (3.0..=16.0).contains(&height))
+        );
+        assert_ne!(later[0], later[1]);
+        assert_ne!(later[1], later[2]);
+    }
 
     #[test]
     fn loading_card_shimmer_moves_from_lower_left_to_upper_right() {

@@ -268,6 +268,21 @@ pub enum ApiRequest {
     CreateAiPlaylist {
         prompt: String,
     },
+    PlaylistTransfer {
+        id: String,
+        name: String,
+        duplicate: bool,
+    },
+    DuplicatePlaylist {
+        name: String,
+        uris: Vec<String>,
+        skipped: usize,
+    },
+    BlendPlaylists {
+        name: String,
+        first: String,
+        second: String,
+    },
     FindPlaylistSongs {
         serial: u64,
         query: String,
@@ -542,6 +557,13 @@ pub enum ApiResponse {
     },
     PlaylistCreated(ApiResult<Playlist>),
     AiPlaylistCreated(ApiResult<crate::ai_playlist::CreatedPlaylist>),
+    PlaylistTransfer {
+        name: String,
+        duplicate: bool,
+        result: ApiResult<Vec<PlaylistItem>>,
+    },
+    PlaylistDuplicated(ApiResult<crate::playlist_transfer::CopyResult>),
+    PlaylistBlended(ApiResult<crate::playlist_transfer::CopyResult>),
     PlaylistSongsFound {
         serial: u64,
         result: ApiResult<Vec<Track>>,
@@ -802,9 +824,26 @@ pub enum Command {
         selected:
             std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>,
     },
+    ExportPlaylist {
+        name: String,
+        entries: Vec<crate::playlist_transfer::ExportEntry>,
+        selected:
+            std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>,
+    },
     /// Find the songs in the local files folder, off the UI thread, as the
     /// player does when it starts.
     ScanLocalFiles(std::path::PathBuf),
+    ListPrivateMusic,
+    ImportPrivateMusic {
+        selected: std::pin::Pin<
+            Box<dyn std::future::Future<Output = Option<Vec<rfd::FileHandle>>> + Send>,
+        >,
+    },
+    PlayPrivateMusic {
+        path: std::path::PathBuf,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        volume: u16,
+    },
     /// Start (or restart) the Web API sign-in in the browser.
     SignIn {
         request: u64,
@@ -1047,10 +1086,19 @@ pub struct LyricsRequest {
 }
 
 pub enum Event {
+    PrivateMusicListed {
+        files: Vec<std::path::PathBuf>,
+        import_failed: Option<usize>,
+    },
+    PrivateMusicEnded {
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        result: Result<(), String>,
+    },
     Soloist(crate::soloist::Update),
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
     /// The folder picked in the local files dialog; `None` when cancelled.
     LocalFilesFolderChosen(Option<std::path::PathBuf>),
+    PlaylistExported(Result<crate::playlist_transfer::Exported, String>),
     /// The songs in `folder`, by the `spotify:local:` URIs they play for.
     LocalFiles {
         folder: std::path::PathBuf,
@@ -1353,6 +1401,7 @@ impl Backend {
                     );
                     worker.soloist_output_volume = worker_output_volume;
                     if restore_sign_in {
+                        worker.forget_legacy_web_session();
                         worker.restore_session();
                     }
                     worker.run(command_rx).await;
@@ -1490,6 +1539,37 @@ impl Backend {
             .set_title("Choose the local files folder")
             .pick_folder();
         self.send(Command::ChooseLocalFilesFolder {
+            selected: Box::pin(selected),
+        });
+    }
+
+    pub(crate) fn export_playlist(
+        &self,
+        name: String,
+        entries: Vec<crate::playlist_transfer::ExportEntry>,
+    ) {
+        if self.offline {
+            return;
+        }
+        let selected = rfd::AsyncFileDialog::new()
+            .set_title("Choose a folder for the playlist")
+            .pick_folder();
+        self.send(Command::ExportPlaylist {
+            name,
+            entries,
+            selected: Box::pin(selected),
+        });
+    }
+
+    pub fn import_private_music(&self) {
+        if self.offline {
+            return;
+        }
+        let selected = rfd::AsyncFileDialog::new()
+            .set_title("Add audio files to Spotifast")
+            .add_filter("Audio files", &["mp3", "flac"])
+            .pick_files();
+        self.send(Command::ImportPrivateMusic {
             selected: Box::pin(selected),
         });
     }
@@ -2284,6 +2364,20 @@ impl Worker {
         }
     }
 
+    /// Revoke the retired browser credential without loading its value.
+    fn forget_legacy_web_session(&self) {
+        let slot = CredentialSlot::WebSession;
+        if let Err(error) = self.credentials.revoke(slot) {
+            log::warn!("could not mark the retired browser credential revoked: {error}");
+        }
+        let operation = self.credentials.lease(slot).delete();
+        tokio::spawn(async move {
+            if let Err(error) = operation.await {
+                log::warn!("could not delete the retired browser credential: {error}");
+            }
+        });
+    }
+
     async fn run(&mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
         let (cache_writes, cache_write_receiver) = mpsc::channel(1);
         let cache_writer = tokio::spawn(store_playlist_caches(
@@ -2455,6 +2549,26 @@ impl Worker {
                         waker.wake();
                     });
                 }
+                Command::ExportPlaylist {
+                    name,
+                    entries,
+                    selected,
+                } => {
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::spawn(async move {
+                        let Some(folder) = selected.await else { return };
+                        let path = folder.path().to_path_buf();
+                        let result = tokio::task::spawn_blocking(move || {
+                            crate::playlist_transfer::export(&path, &name, &entries)
+                        })
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|result| result.map_err(|error| error.to_string()));
+                        let _ = events.send(Event::PlaylistExported(result));
+                        waker.wake();
+                    });
+                }
                 Command::ScanLocalFiles(folder) => {
                     let events = self.events.clone();
                     let waker = self.waker.clone();
@@ -2469,6 +2583,57 @@ impl Worker {
                             folder,
                             uris: Arc::new(uris),
                         });
+                        waker.wake();
+                    });
+                }
+                Command::ListPrivateMusic => {
+                    let folder = crate::private_music::folder(&self.dirs);
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let files = crate::private_music::list(&folder);
+                        let _ = events.send(Event::PrivateMusicListed {
+                            files,
+                            import_failed: None,
+                        });
+                        waker.wake();
+                    });
+                }
+                Command::ImportPrivateMusic { selected } => {
+                    let folder = crate::private_music::folder(&self.dirs);
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::spawn(async move {
+                        let sources = selected
+                            .await
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|file| file.path().to_owned())
+                            .collect::<Vec<_>>();
+                        let result = tokio::task::spawn_blocking(move || {
+                            let failed = crate::private_music::import(&folder, &sources);
+                            (crate::private_music::list(&folder), failed)
+                        })
+                        .await;
+                        if let Ok((files, failed)) = result {
+                            let _ = events.send(Event::PrivateMusicListed {
+                                files,
+                                import_failed: Some(failed),
+                            });
+                            waker.wake();
+                        }
+                    });
+                }
+                Command::PlayPrivateMusic {
+                    path,
+                    cancelled,
+                    volume,
+                } => {
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let result = crate::private_music::play(&path, &cancelled, volume);
+                        let _ = events.send(Event::PrivateMusicEnded { cancelled, result });
                         waker.wake();
                     });
                 }
@@ -3198,7 +3363,8 @@ impl Worker {
                     }
                 }
             }
-            None | Some(StoredGrant::Proxy(_) | StoredGrant::Soloist(_)) => {}
+            // The web session is read on its own, before these grants.
+            None | Some(StoredGrant::Proxy(_)) | Some(StoredGrant::Soloist(_)) => {}
         }
         if slot == CredentialSlot::Playback {
             self.start_prerelease();
@@ -5315,9 +5481,10 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
             }
         }
         ApiRequest::MyPlaylists { .. } => Operation::PlaylistLibrary,
-        ApiRequest::CreatePlaylist { .. } | ApiRequest::CreateAiPlaylist { .. } => {
-            Operation::PlaylistCreation
-        }
+        ApiRequest::CreatePlaylist { .. }
+        | ApiRequest::CreateAiPlaylist { .. }
+        | ApiRequest::DuplicatePlaylist { .. }
+        | ApiRequest::BlendPlaylists { .. } => Operation::PlaylistCreation,
         ApiRequest::MadeForYou { .. } | ApiRequest::SearchPlaylists { .. } => {
             Operation::PlaylistSearch
         }
@@ -5326,15 +5493,22 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         ApiRequest::HiddenSongs { .. } | ApiRequest::SetHiddenInPlaylist { .. } => {
             Operation::UserData
         }
-        ApiRequest::SearchCatalogue { .. }
-        | ApiRequest::FindPlaylistSongs { .. }
-        | ApiRequest::SmartShuffleTracks { .. } => Operation::CatalogSearch,
+        ApiRequest::FindPlaylistSongs { query, .. } => crate::link::parse(query)
+            .as_deref()
+            .and_then(|uri| uri.strip_prefix("spotify:playlist:"))
+            .map_or(Operation::CatalogSearch, |id| {
+                Operation::PlaylistItems(api.playlist_access(id))
+            }),
+        ApiRequest::SearchCatalogue { .. } | ApiRequest::SmartShuffleTracks { .. } => {
+            Operation::CatalogSearch
+        }
         ApiRequest::PlaylistSuggestions => Operation::UserData,
         ApiRequest::Search { .. } => Operation::PlaylistSearch,
         ApiRequest::PlaySearch { kind, .. } if kind == "playlist" => Operation::PlaylistSearch,
         ApiRequest::PlaySearch { .. } => Operation::CatalogSearch,
         ApiRequest::Playlist { id, .. } => Operation::PlaylistMetadata(api.playlist_access(id)),
         ApiRequest::PlaylistItems { id, .. }
+        | ApiRequest::PlaylistTransfer { id, .. }
         | ApiRequest::PlaylistSample { id, .. }
         | ApiRequest::CheckPlaylistDuplicates {
             playlist_id: id, ..
@@ -5383,6 +5557,9 @@ fn observe_playlists(api: &ApiGateway, response: &ApiResponse) {
             ..
         }
         | ApiResponse::PlaylistCreated(Ok(playlist)) => api.observe_playlist(playlist),
+        ApiResponse::PlaylistDuplicated(Ok(copy)) | ApiResponse::PlaylistBlended(Ok(copy)) => {
+            api.observe_playlist(&copy.playlist)
+        }
         ApiResponse::AiPlaylistCreated(Ok(created)) => api.observe_playlist(&created.playlist),
         ApiResponse::Search {
             result: Ok(results),
@@ -5927,6 +6104,69 @@ async fn handle(
             public,
             description,
         } => ApiResponse::PlaylistCreated(routed!(create_playlist(&name, public, &description))),
+        ApiRequest::PlaylistTransfer {
+            id,
+            name,
+            duplicate,
+        } => ApiResponse::PlaylistTransfer {
+            name,
+            duplicate,
+            result: routed!(whole_playlist(&id)),
+        },
+        ApiRequest::DuplicatePlaylist {
+            name,
+            uris,
+            skipped,
+        } => {
+            let result = match &selected {
+                Ok(client) => {
+                    crate::playlist_transfer::duplicate(client, &name, &uris, skipped).await
+                }
+                Err(error) => Err(error.clone()),
+            };
+            let failure = match &result {
+                Ok(copy) => copy.error.as_ref(),
+                Err(error) => Some(error),
+            };
+            if let Some(ApiError::SignInExpired { api_source }) = failure {
+                expired.set(Some(*api_source));
+            }
+            ApiResponse::PlaylistDuplicated(result)
+        }
+        ApiRequest::BlendPlaylists {
+            name,
+            first,
+            second,
+        } => {
+            let result = async {
+                let target = selected.as_ref().map_err(Clone::clone)?;
+                let source = |id: String| async move {
+                    api.client_for(Operation::PlaylistItems(api.playlist_access(&id)))
+                        .await?
+                        .whole_playlist(&id)
+                        .await
+                };
+                let first = source(first).await?;
+                let second = source(second).await?;
+                let songs = crate::playlist_transfer::blend_tracks(&first, &second);
+                if songs.is_empty() {
+                    return Err(ApiError::AiPlaylist(
+                        "Neither playlist has Spotify tracks that can be added.",
+                    ));
+                }
+                let name: String = name.chars().take(100).collect();
+                crate::playlist_transfer::create_with_items(target, &name, &songs, 0).await
+            }
+            .await;
+            let failure = match &result {
+                Ok(copy) => copy.error.as_ref(),
+                Err(error) => Some(error),
+            };
+            if let Some(ApiError::SignInExpired { api_source }) = failure {
+                expired.set(Some(*api_source));
+            }
+            ApiResponse::PlaylistBlended(result)
+        }
         ApiRequest::CreateAiPlaylist { prompt } => {
             let result = match &selected {
                 Ok(client) => crate::ai_playlist::create(client, &prompt).await,
@@ -5943,9 +6183,12 @@ async fn handle(
         }
         ApiRequest::FindPlaylistSongs { serial, query } => {
             let result = if let Some(uri) = crate::link::parse(&query) {
-                match uri.strip_prefix("spotify:track:") {
-                    Some(id) => routed!(track(id)).map(|track| vec![track]),
-                    None => Ok(Vec::new()),
+                if let Some(id) = uri.strip_prefix("spotify:track:") {
+                    routed!(track(id)).map(|track| vec![track])
+                } else if let Some(id) = uri.strip_prefix("spotify:playlist:") {
+                    routed!(whole_playlist(id)).map(importable_playlist_songs)
+                } else {
+                    Ok(Vec::new())
                 }
             } else {
                 routed!(search(&query, &["track"]))
@@ -6486,6 +6729,20 @@ fn same_account(username: &str, account: Option<&AccountId>) -> bool {
 /// the operating system, which is far longer than a page should spin.
 const SESSION_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+fn importable_playlist_songs(rows: Vec<PlaylistItem>) -> Vec<Track> {
+    rows.into_iter()
+        .filter(|row| !row.is_local)
+        .filter_map(|row| match row.item.or(row.track) {
+            Some(PlayableItem::Track(track))
+                if !track.is_local && track.uri.starts_with("spotify:track:") =>
+            {
+                Some(track)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// Whether the playlist library is read from the playback session's
 /// rootlist: when the shared app, which lists it with every field, cannot
 /// answer now, because it is still verifying sign-in or waiting out a rate
@@ -6510,6 +6767,11 @@ async fn over_session(
             )?)),
             SessionRead::Rows { id, offset } => SessionAnswer::Rows(settle(
                 session_reads::items(session, id, offset, PLAYLIST_PAGE_SIZE).await,
+            )?),
+            SessionRead::ImportSongs { id } => SessionAnswer::ImportedSongs(settle(
+                session_reads::whole_playlist(session, &id)
+                    .await
+                    .map(importable_playlist_songs),
             )?),
             SessionRead::Sample { id, offset } => SessionAnswer::Rows(settle(
                 session_reads::sample(session, id, offset, PLAYLIST_PAGE_SIZE).await,
@@ -6551,6 +6813,9 @@ enum SessionRead<'a> {
         id: &'a str,
         offset: u32,
     },
+    ImportSongs {
+        id: String,
+    },
     Sample {
         id: &'a str,
         offset: u32,
@@ -6568,6 +6833,11 @@ fn session_read(request: &ApiRequest) -> Option<SessionRead<'_>> {
             id,
             offset: *offset,
         },
+        ApiRequest::FindPlaylistSongs { query, .. } => SessionRead::ImportSongs {
+            id: crate::link::parse(query)?
+                .strip_prefix("spotify:playlist:")?
+                .to_owned(),
+        },
         ApiRequest::PlaylistSample { id, offset, .. } => SessionRead::Sample {
             id,
             offset: *offset,
@@ -6584,6 +6854,7 @@ enum SessionAnswer {
     ArtistTop(ApiResult<Vec<Track>>),
     Header(Box<ApiResult<Playlist>>),
     Rows(ApiResult<Page<PlaylistItem>>),
+    ImportedSongs(ApiResult<Vec<Track>>),
     Library(ApiResult<Vec<Playlist>>),
 }
 
@@ -6591,6 +6862,12 @@ enum SessionAnswer {
 /// offset, and generation so the app matches it to the page that asked.
 fn session_response(request: &ApiRequest, answer: SessionAnswer) -> Option<ApiResponse> {
     Some(match (request, answer) {
+        (ApiRequest::FindPlaylistSongs { serial, .. }, SessionAnswer::ImportedSongs(result)) => {
+            ApiResponse::PlaylistSongsFound {
+                serial: *serial,
+                result,
+            }
+        }
         (ApiRequest::RelatedArtists { id }, SessionAnswer::RelatedArtists(result)) => {
             ApiResponse::RelatedArtists {
                 id: id.clone(),
@@ -10042,6 +10319,62 @@ mod session_tests {
         assert!(same_account("alice", Some(&alice)));
         assert!(!same_account("bob", Some(&alice)));
         assert!(!same_account("alice", None), "nothing verified yet");
+    }
+
+    #[test]
+    fn playlist_link_import_uses_the_playlist_read_and_keeps_song_order() {
+        let request = ApiRequest::FindPlaylistSongs {
+            serial: 3,
+            query: "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc".into(),
+        };
+        assert_eq!(
+            session_read(&request),
+            Some(SessionRead::ImportSongs {
+                id: "37i9dQZF1DXcBWIGoYBM5M".into(),
+            })
+        );
+        let song = |id: &str| {
+            PlayableItem::Track(Track {
+                uri: format!("spotify:track:{id}"),
+                ..Track::default()
+            })
+        };
+        let rows = vec![
+            PlaylistItem {
+                item: Some(song("first")),
+                ..Default::default()
+            },
+            PlaylistItem {
+                item: Some(song("local")),
+                is_local: true,
+                ..Default::default()
+            },
+            PlaylistItem::default(),
+            PlaylistItem {
+                track: Some(song("second")),
+                ..Default::default()
+            },
+            PlaylistItem {
+                item: Some(song("first")),
+                ..Default::default()
+            },
+        ];
+        let answer = SessionAnswer::ImportedSongs(Ok(importable_playlist_songs(rows)));
+        let Some(ApiResponse::PlaylistSongsFound {
+            serial: 3,
+            result: Ok(songs),
+        }) = session_response(&request, answer)
+        else {
+            panic!("expected the imported songs");
+        };
+        assert_eq!(
+            songs.into_iter().map(|track| track.uri).collect::<Vec<_>>(),
+            [
+                "spotify:track:first",
+                "spotify:track:second",
+                "spotify:track:first"
+            ]
+        );
     }
 
     /// A header read, a page of rows or a sample at the request's offset,

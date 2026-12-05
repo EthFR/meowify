@@ -5,6 +5,13 @@ description: Play music, arrange playlists, find lyrics, and make Spotifast your
 nav_order: 3
 ---
 
+## On this device
+
+Choose **On this device** in the sidebar or on the sign-in screen, then **Add
+audio files** to copy MP3 or FLAC files into Spotifast's local library. Select
+a file to play it and select it again to stop. Imported files play without
+internet or Spotify sign-in and stay in Spotifast's data folder.
+
 ## Discord Rich Presence
 
 Spotifast can show the track, artist, cover and playback timer on your Discord
@@ -150,9 +157,11 @@ another playlist moves them there.
 These keys edit the text instead while a search, filter or other text field
 has focus.
 
-To copy a song's title or artists instead of its link, right-click it and open
-**Copy details**. It offers the song title, the artists, or both as
-"Artist - Title".
+Right-click a song and open **Share** to copy its link. **Copy details**
+inside **Share** copies the song title, the artists, or both as "Artist - Title".
+**Song info** contains details, credits, and notes. **Listening** contains
+timers and Smart Shuffle preferences. **This playlist** contains editing
+actions where available.
 
 Clear any playlist filter or sort before placing songs between rows, so the
 visible positions match Spotify's order. A duplicate confirmation keeps the
@@ -179,7 +188,17 @@ To hear a song immediately after the current one, right-click it and choose
 **Play next**. A selection of songs is inserted in displayed order, ahead of
 the songs already queued. This works while playing or paused on this computer;
 the option is disabled when controlling another device. **Add to queue** puts
-songs after those already queued. See [The Queue's Rules](/queue/).
+songs after those already queued. Search results have an **Add to queue**
+button beside each song. Use the **+** in the queue to search or choose a
+song from your saved playlists or albums. On wider windows, the playlist
+list stays open beside its songs. In Focus Mode, first select
+**Show queue** to do this without leaving the timer. Use the up arrow or
+drag rows to reorder songs you queued while using the built-in player.
+See [The Queue's Rules](/queue/).
+
+Choose **Mini player** in the playback bar or its options menu to open an
+always-on-top window with the current cover, playback controls, and progress.
+Use **Return to Meowify** to close the mini player and focus the main window.
 
 The **Shuffle** button beside **Play** selects the playback order without
 starting the playlist. Select Shuffle first, then press **Play**.
@@ -284,6 +303,38 @@ playback as before.
 The Settings page has its own search field under the title. Type to narrow
 the page to matching rows; sections without matches disappear. Clear the
 field to see everything again.
+
+## Signing in from Settings
+
+Open **Settings → Account** and choose **Authorize** under **Authorize your
+Client ID** or **Browser sign-in** to connect Spotifast to the Spotify app you
+registered. The **Spotify browser
+session** row opens the web player in your default browser, where Spotify
+manages its own sign-in and cookies. This is separate from the authorization
+Spotify grants to Spotifast.
+
+## Arranging the Now Playing panel
+
+In **Settings → Now Playing**, choose **Add widget** and set a weight from
+1 to 100. Higher weights move widgets closer to the artwork. Remove a widget
+with its trash button. Some widgets only appear when the current song or
+playlist has the relevant information. The video widget opens the item in
+Spotify, the Jam widget opens Spotify Help, and Playlist Mix opens
+Spotifast's local mix controls.
+
+## Using the sleep and focus timers
+
+In **Settings → Timers**, set the duration in minutes and start either
+timer. Sleep timer pauses playback when it ends. Focus mode shows the
+countdown and the player, then returns to the previous page when it ends
+or when you choose **End focus**. The timers run independently.
+You can also start either timer from the player bar, its three-dot menu,
+or a track’s right-click menu.
+Focus uses the blurred cover backdrop from full-screen lyrics. In wide
+windows, the cover sits beside the countdown.
+Select **Live lyrics** next to **End focus** to show lyrics while the timer
+keeps running. When synced lyrics are available, the current line stays
+highlighted as the song plays.
 
 ## Keyboard and screen readers
 
@@ -793,7 +844,7 @@ genuine.
 
 ## Radio
 
-Since 0.10.0, **Go to song radio** in a song's menu opens a page
+Since 0.10.0, **Go to song radio** under **Song info** opens a page
 of songs Spotify picks to go with it, without starting playback. Playlist,
 album, and artist menus have **Go to playlist radio**, **Go to album radio**,
 and **Go to artist radio**.
@@ -854,6 +905,33 @@ does not take over HTTP or HTTPS associations.
 
 ## Creating and filling playlists
 
+The Library plus menu offers **Playlist**, **Mixed playlist**, **Prompted
+playlist**, **Blend**, **Folder**, and **Jam**. Mixed playlist opens
+Spotifast's Mix controls after creation. Prompted playlist generates a
+playlist from a single prompt. Blend alternates tracks from two Library
+playlists into a new private playlist.
+
+**Folder** creates a local Library folder. Right-click a playlist and
+choose **Library folders** to add it to one. Inside a playlist, choose
+**New song folder** from its three-dot menu to create a local group for
+tracks. Right-click one or more tracks,
+then use **Song folders** to add or remove them from a group. Groups keep
+the source playlist's ordering.
+
+Use **Duplicate playlist** to make a new private Spotify playlist with the
+source’s available tracks and episodes in order. Local files stay in the
+original playlist.
+
+**Download playlist file** saves an M3U8 playlist to a new folder on your
+device. The folder includes copies of audio Spotifast can resolve from your
+local files folder. Spotify catalogue entries are saved as links. Use
+[Spotify’s offline downloads](https://support.spotify.com/us/article/listen-offline/)
+for offline listening to Spotify catalogue audio.
+
+**Spotify Jam & Messages** in the track and playlist menus opens the item
+or a pasted Jam invitation in Spotify. It also links to Spotify’s instructions
+for starting a Jam and chatting.
+
 Select **+** in Your Library and choose **New playlist** or **AI playlist**.
 For an AI playlist, set the `NVIDIA_API_KEY` environment variable before
 starting Spotifast. Describe what you want to hear and select **Create**.
@@ -861,8 +939,10 @@ NVIDIA NIM suggests up to 20 songs from the prompt, and Spotify saves the
 matching songs in a private playlist.
 
 An editable playlist has an **Add songs** button. Search by title or artist
-and select **Add** beside a result, or paste a Spotify track link and select
-**Add link**. An empty
+and select **Add** beside a result. Choose **Import link** to paste a Spotify
+song or playlist link. Select **Add link** for a single song. For a playlist,
+select **Load playlist** to preview its songs, then add songs individually or
+select **Add all songs** to import them in playlist order. An empty
 playlist also offers songs from your recent top tracks when Spotify supplies
 them. **Name & details** opens the editor for a playlist you own.
 

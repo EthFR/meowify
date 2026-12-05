@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Spotifast plugin manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sdk_version", "id", "name"],
+  "anyOf": [
+    { "required": ["now_playing"], "properties": { "now_playing": { "type": "array" } } },
+    { "required": ["focus_minutes"], "properties": { "focus_minutes": { "type": "integer" } } },
+    { "required": ["sleep_minutes"], "properties": { "sleep_minutes": { "type": "integer" } } }
+  ],
+  "properties": {
+    "sdk_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9.-]{1,64}$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "focus_minutes": { "type": ["integer", "null"], "minimum": 1, "maximum": 240 },
+    "sleep_minutes": { "type": ["integer", "null"], "minimum": 1, "maximum": 240 },
+    "now_playing": {
+      "type": ["array", "null"],
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["widget", "weight"],
+        "properties": {
+          "widget": { "enum": ["video", "lyrics", "artist", "queue", "album", "jam", "mix"] },
+          "weight": { "type": "integer", "minimum": 1, "maximum": 100 }
+        }
+      }
+    }
+  }
+}

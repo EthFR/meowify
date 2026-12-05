@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::Color32;
@@ -732,6 +733,15 @@ pub struct App {
     /// Successful uploads stay visible while Spotify propagates the new image.
     uploaded_covers: std::collections::HashMap<String, crate::playlist_cover::PendingCover>,
     pub show_queue_panel: bool,
+    pub(crate) show_now_playing_panel: bool,
+    pub(crate) show_mini_player: bool,
+    pub(crate) now_playing_compact: bool,
+    pub(crate) private_music: Vec<std::path::PathBuf>,
+    pub(crate) private_importing: bool,
+    pub(crate) private_playing: Option<(std::path::PathBuf, Arc<std::sync::atomic::AtomicBool>)>,
+    pub(crate) sleep_until: Option<Instant>,
+    pub(crate) focus_until: Option<Instant>,
+    pub(crate) show_focus_lyrics: bool,
     pub show_lyrics_panel: bool,
     /// Friend activity takes the right panel's place, so at most one of the
     /// Queue, Lyrics and Friend activity is open.
@@ -891,6 +901,8 @@ pub struct App {
     /// Context loads keep it; explicit skips consume their rows immediately.
     queue_start_pending: Option<Target>,
     pub playlist_busy: bool,
+    pub(crate) playlist_transfer_busy: bool,
+    pub(crate) song_folders_revision: u64,
     pub playlist_suggestions: Loadable<Vec<Track>>,
     playlist_song_search_serial: u64,
     pub quit_requested: bool,
@@ -1020,7 +1032,7 @@ const RECENTS_PAGE: u32 = 50;
 /// Who the desktop's media controls belong to. Links to Spotify, as
 /// `spotify:` URIs or web addresses, are what they may ask Spotifast to open.
 fn media_app() -> fastframe_now_playing::App {
-    let mut app = fastframe_now_playing::App::new("spotifast", "Spotifast");
+    let mut app = fastframe_now_playing::App::new("spotifast", "Meowify");
     app.uri_schemes = vec!["spotify".into(), "https".into(), "http".into()];
     app
 }
@@ -1173,12 +1185,12 @@ fn tray_config() -> fastframe_tray::Config {
     use fastframe_tray::MenuItem;
     fastframe_tray::Config {
         id: "spotifast",
-        title: "Spotifast".into(),
+        title: "Meowify".into(),
         icon: util::app_icon_rgba,
         template_icon: Some(util::tray_template_rgba),
         themed_icon: true,
         menu: vec![
-            MenuItem::action(TRAY_SHOW, "Show or hide Spotifast"),
+            MenuItem::action(TRAY_SHOW, "Show or hide Meowify"),
             MenuItem::action(TRAY_MAIN_WINDOW, "Open main window"),
             MenuItem::Separator,
             MenuItem::action(TRAY_PLAY_PAUSE, play_pause_label(false)),
@@ -1502,6 +1514,15 @@ impl App {
             cover_uploads: HashMap::new(),
             uploaded_covers: Default::default(),
             show_queue_panel: session.queue_open.unwrap_or(false),
+            show_now_playing_panel: options.media_controls,
+            show_mini_player: false,
+            now_playing_compact: false,
+            private_music: Vec::new(),
+            private_importing: false,
+            private_playing: None,
+            sleep_until: None,
+            focus_until: None,
+            show_focus_lyrics: false,
             show_lyrics_panel: false,
             show_friends_panel: false,
             friends: Loadable::NotLoaded,
@@ -1587,6 +1608,8 @@ impl App {
             last_now_playing_sequence: 0,
             queue_start_pending: None,
             playlist_busy: false,
+            playlist_transfer_busy: false,
+            song_folders_revision: 0,
             playlist_suggestions: Loadable::NotLoaded,
             playlist_song_search_serial: 0,
             quit_requested: false,
@@ -1650,6 +1673,9 @@ impl App {
             pixels_per_point: 1.0,
         };
         app.local.volume = app.settings.volume;
+        if app.page() == &Page::PrivateMusic {
+            app.backend.send(Command::ListPrivateMusic);
+        }
         if let Some(folder) = app.settings.local_files_folder() {
             app.backend.send(Command::ScanLocalFiles(folder));
         }
@@ -3106,6 +3132,42 @@ impl App {
                     self.set_local_files_folder(Some(folder));
                 }
                 Event::LocalFilesFolderChosen(None) => {}
+                Event::PlaylistExported(Ok(exported)) => {
+                    self.toast(gettext(self.locale, "Saved playlist to {path} · {files} audio files copied · {missing} unavailable")
+                        .replace("{path}", &exported.directory.display().to_string())
+                        .replace("{files}", &exported.local_files.to_string())
+                        .replace("{missing}", &exported.missing.to_string()));
+                }
+                Event::PlaylistExported(Err(error)) => self.toast_error(error),
+                Event::PrivateMusicListed {
+                    files,
+                    import_failed,
+                } => {
+                    if import_failed.is_some() || !self.private_importing {
+                        self.private_music = files;
+                    }
+                    if let Some(failed) = import_failed {
+                        self.private_importing = false;
+                        if failed > 0 {
+                            self.toast_error(gettext(
+                                self.locale,
+                                "Some audio files could not be imported.",
+                            ));
+                        }
+                    }
+                }
+                Event::PrivateMusicEnded { cancelled, result } => {
+                    if self
+                        .private_playing
+                        .as_ref()
+                        .is_some_and(|(_, active)| Arc::ptr_eq(active, &cancelled))
+                    {
+                        self.private_playing = None;
+                        if let Err(error) = result {
+                            self.toast_error(error);
+                        }
+                    }
+                }
                 Event::LocalFiles { folder, uris } => {
                     // A scan of a folder since replaced says nothing now.
                     if self.settings.local_files_folder().as_ref() == Some(&folder) {
@@ -3961,12 +4023,17 @@ impl App {
             Page::Song(id) => self.ensure_loaded(Page::Song(id)),
             // Notes are read from their file when the app starts; nothing
             // about them comes from Spotify.
-            Page::Settings | Page::Notes | Page::Note(_) | Page::SpotifyVideos => {}
+            Page::Settings
+            | Page::Notes
+            | Page::Note(_)
+            | Page::SpotifyVideos
+            | Page::PrivateMusic => {}
         }
     }
 
     /// Clears account data while preserving request serials that reject late answers.
     fn reset_data(&mut self) {
+        self.playlist_transfer_busy = false;
         self.mix_panel = None;
         self.smart_shuffle = smart_shuffle::SmartShuffle::default();
         self.pending_remote_volume = None;
@@ -3987,6 +4054,7 @@ impl App {
                 Dialog::ConfirmPlaylistDuplicates { .. }
                     | Dialog::CreateAiPlaylist { .. }
                     | Dialog::AddPlaylistSongs { .. }
+                    | Dialog::AddQueueSongs { .. }
             )
         ) {
             self.dialog = None;
@@ -4686,7 +4754,10 @@ impl App {
         {
             self.refresh_queue(true);
         }
-        if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
+        if self.show_lyrics_panel
+            || self.lyrics_fullscreen.is_some()
+            || (self.focus_until.is_some() && self.show_focus_lyrics)
+        {
             // Fullscreen shows lyrics without the panel flag when the
             // queue column is open; a track change must refresh them.
             self.request_lyrics();
@@ -4805,6 +4876,37 @@ impl App {
     }
 
     fn tick(&mut self, ctx: &egui::Context) {
+        if let Some(deadline) = self.focus_until {
+            if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
+                ctx.request_repaint_after(wait.min(Duration::from_secs(1)));
+            } else {
+                self.focus_until = None;
+                self.show_focus_lyrics = false;
+                self.toast(crate::i18n::gettext(self.locale, "Focus session complete"));
+            }
+        }
+        if let Some(deadline) = self.sleep_until {
+            if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
+                ctx.request_repaint_after(wait);
+            } else {
+                self.sleep_until = None;
+                if self.private_playing.is_some() {
+                    self.stop_private_music();
+                } else {
+                    match self.target() {
+                        Target::Local if self.local.is_active() => {
+                            self.backend.player(PlayerCommand::Pause);
+                            self.optimistic_playing = Some((false, Instant::now()));
+                        }
+                        Target::Remote(device) if self.believed_playing() => {
+                            self.remote(RemoteAction::Pause, device);
+                            self.optimistic_playing = Some((false, Instant::now()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
         self.poll_custom_themes(ctx);
         self.retry_soloist_when_due(ctx);
         self.apply_soloist_prefs_when_due(ctx);
@@ -6933,7 +7035,7 @@ impl App {
                 }
             }
             Page::Settings => self.refresh_autostart(),
-            Page::Notes | Page::Note(_) | Page::SpotifyVideos => {}
+            Page::Notes | Page::Note(_) | Page::SpotifyVideos | Page::PrivateMusic => {}
         }
     }
 
@@ -9482,7 +9584,9 @@ impl App {
                                 .replace("{name}", &playlist.name),
                         );
                         self.remember_created_playlist(&playlist);
-                        if let Some(Dialog::CreatePlaylist { add_uris, .. }) = self.dialog.take()
+                        let pending = self.dialog.take();
+                        let mixed = matches!(pending, Some(Dialog::CreateMixedPlaylist { .. }));
+                        if let Some(Dialog::CreatePlaylist { add_uris, .. }) = pending
                             && !add_uris.is_empty()
                         {
                             self.backend.api(ApiRequest::AddToPlaylist {
@@ -9492,7 +9596,13 @@ impl App {
                                 position: None,
                             });
                         }
-                        self.open(Page::Playlist(playlist.id));
+                        self.open(Page::Playlist(playlist.id.clone()));
+                        if mixed {
+                            self.actions.push(Action::OpenPlaylistMix {
+                                id: playlist.id,
+                                name: playlist.name,
+                            });
+                        }
                     }
                     Err(error) => {
                         self.toast_error(
@@ -9501,6 +9611,58 @@ impl App {
                                 .replace("{error}", &error.to_string()),
                         )
                     }
+                }
+            }
+            ApiResponse::PlaylistTransfer {
+                name,
+                duplicate,
+                result,
+            } => match result {
+                Ok(rows) => self.finish_playlist_transfer(name, duplicate, rows),
+                Err(error) => {
+                    self.playlist_transfer_busy = false;
+                    self.toast_error(error.to_string());
+                }
+            },
+            ApiResponse::PlaylistDuplicated(result) => {
+                self.playlist_transfer_busy = false;
+                match result {
+                    Ok(copy) => {
+                        self.remember_created_playlist(&copy.playlist);
+                        self.open(Page::Playlist(copy.playlist.id));
+                        let summary = gettext(
+                            self.locale,
+                            "Copied {count} items · {skipped} unavailable in the copy",
+                        )
+                        .replace("{count}", &copy.copied.to_string())
+                        .replace("{skipped}", &copy.skipped.to_string());
+                        if let Some(error) = copy.error {
+                            self.toast_error(format!("{summary}. {error}"));
+                        } else {
+                            self.toast(summary);
+                        }
+                    }
+                    Err(error) => self.toast_error(error.to_string()),
+                }
+            }
+            ApiResponse::PlaylistBlended(result) => {
+                self.playlist_busy = false;
+                match result {
+                    Ok(copy) => {
+                        self.dialog = self.duplicate_prompts.pop_front();
+                        self.remember_created_playlist(&copy.playlist);
+                        self.open(Page::Playlist(copy.playlist.id));
+                        if let Some(error) = copy.error {
+                            self.toast_error(gettext(self.locale, "Playlist created, but Spotify couldn't add all the songs: {error}")
+                                .replace("{error}", &error.to_string()));
+                        } else {
+                            self.toast(
+                                gettext(self.locale, "Created {name}")
+                                    .replace("{name}", &copy.playlist.name),
+                            );
+                        }
+                    }
+                    Err(error) => self.toast_error(error.to_string()),
                 }
             }
             ApiResponse::AiPlaylistCreated(result) => match result {
@@ -9536,9 +9698,14 @@ impl App {
                 }
             },
             ApiResponse::PlaylistSongsFound { serial, result } => {
-                if let Some(Dialog::AddPlaylistSongs {
-                    request, results, ..
-                }) = &mut self.dialog
+                if let Some(
+                    Dialog::AddPlaylistSongs {
+                        request, results, ..
+                    }
+                    | Dialog::AddQueueSongs {
+                        request, results, ..
+                    },
+                ) = &mut self.dialog
                     && *request == Some(serial)
                 {
                     *request = None;
@@ -10534,6 +10701,9 @@ impl App {
             self.show_note(id, false);
             return;
         }
+        if page == Page::PrivateMusic && !self.private_importing {
+            self.backend.send(Command::ListPrivateMusic);
+        }
         self.pending_link = None;
         self.linked_song = None;
         self.prerelease_request = None;
@@ -10561,6 +10731,12 @@ impl App {
             editing,
             confirm_delete: false,
         });
+    }
+
+    fn stop_private_music(&mut self) {
+        if let Some((_, cancelled)) = self.private_playing.take() {
+            cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// Hands the app a Spotify link from outside, a canonical URI as
@@ -11143,6 +11319,7 @@ impl App {
     /// in one ordered exchange: two independent requests race, and shuffle
     /// sometimes lost.
     fn play_request(&mut self, request: PlayRequest, shuffle_first: bool) {
+        self.stop_private_music();
         if self.soloist_waiting() && !self.soloist_recovering() {
             return;
         }
@@ -12971,6 +13148,56 @@ impl App {
     /// Appends the songs linked in pasted text to an editable playlist.
     /// Songs this app already knows add their rows at once; the rest are
     /// asked of Spotify first, so that every row has its name.
+    fn finish_playlist_transfer(&mut self, name: String, duplicate: bool, rows: Vec<PlaylistItem>) {
+        use crate::playlist_transfer::{ExportEntry, Location, spotify_link};
+        if duplicate {
+            let uris: Vec<_> = rows
+                .iter()
+                .filter_map(PlaylistItem::playable)
+                .map(PlayableItem::uri)
+                .filter(|uri| spotify_link(uri).is_some())
+                .map(str::to_owned)
+                .collect();
+            let skipped = rows.len().saturating_sub(uris.len());
+            self.backend.api(ApiRequest::DuplicatePlaylist {
+                name,
+                uris,
+                skipped,
+            });
+            return;
+        }
+        let entries = rows
+            .iter()
+            .map(|row| {
+                if let Some(item) = row.playable() {
+                    let location = spotify_link(item.uri()).map(Location::Spotify).or_else(|| {
+                        self.local_file(item.uri())
+                            .map(|path| Location::Local(path.to_path_buf()))
+                    });
+                    let subtitle = item.subtitle();
+                    let title = if subtitle.is_empty() {
+                        item.name().to_owned()
+                    } else {
+                        format!("{subtitle} - {}", item.name())
+                    };
+                    ExportEntry {
+                        title,
+                        duration_ms: item.duration_ms(),
+                        location,
+                    }
+                } else {
+                    ExportEntry {
+                        title: gettext(self.locale, "Untitled item").into_owned(),
+                        duration_ms: 0,
+                        location: None,
+                    }
+                }
+            })
+            .collect();
+        self.playlist_transfer_busy = false;
+        self.backend.export_playlist(name, entries);
+    }
+
     fn paste_songs(&mut self, playlist_id: String, text: &str) {
         let Some(playlist_name) = self
             .playlist_pages
@@ -13418,6 +13645,7 @@ impl App {
                 // which every shuffled play goes through.
                 self.play_request(PlayRequest::context(uri), true);
             }
+            Action::TogglePlay if self.private_playing.is_some() => self.stop_private_music(),
             Action::TogglePlay => self.toggle_play(),
             Action::Next if self.resume_only() => {
                 self.step_resume(true);
@@ -13866,6 +14094,14 @@ impl App {
                 self.dialog = Some(dialog);
             }
             Action::CloseDialog => {
+                if self.playlist_busy
+                    && matches!(
+                        self.dialog,
+                        Some(Dialog::CreateMixedPlaylist { .. } | Dialog::BlendPlaylists { .. })
+                    )
+                {
+                    return;
+                }
                 if matches!(
                     self.dialog,
                     Some(Dialog::CreateAiPlaylist {
@@ -13923,10 +14159,85 @@ impl App {
                     self.backend.api(ApiRequest::CreateAiPlaylist { prompt });
                 }
             }
+            Action::CreateMixedPlaylist(name) => {
+                if !self.playlist_busy && !name.trim().is_empty() {
+                    self.playlist_busy = true;
+                    self.backend.api(ApiRequest::CreatePlaylist {
+                        name: name.trim().chars().take(100).collect(),
+                        public: false,
+                        description: String::new(),
+                    });
+                }
+            }
+            Action::BlendPlaylists {
+                name,
+                first,
+                second,
+            } => {
+                if !self.playlist_busy
+                    && !name.trim().is_empty()
+                    && !first.is_empty()
+                    && !second.is_empty()
+                    && first != second
+                {
+                    self.playlist_busy = true;
+                    self.backend.api(ApiRequest::BlendPlaylists {
+                        name,
+                        first,
+                        second,
+                    });
+                }
+            }
+            Action::CreateLibraryFolder(name) => {
+                let name: String = name.trim().chars().take(80).collect();
+                if !name.is_empty() && !name.chars().any(char::is_control) {
+                    if self
+                        .settings
+                        .local_library_folders
+                        .keys()
+                        .any(|existing| existing.to_lowercase() == name.to_lowercase())
+                    {
+                        self.toast_error(gettext(
+                            self.locale,
+                            "A Library folder with that name already exists.",
+                        ));
+                    } else {
+                        self.settings
+                            .local_library_folders
+                            .insert(name, Default::default());
+                        self.mark_settings_dirty();
+                        self.dialog = self.duplicate_prompts.pop_front();
+                    }
+                }
+            }
+            Action::SetLibraryFolderMember { name, uri, include } => {
+                if let Some(playlists) = self.settings.local_library_folders.get_mut(&name)
+                    && uri.starts_with("spotify:playlist:")
+                {
+                    let changed = if include {
+                        playlists.insert(uri)
+                    } else {
+                        playlists.remove(&uri)
+                    };
+                    if changed {
+                        self.mark_settings_dirty();
+                    }
+                }
+            }
+            Action::DeleteLibraryFolder(name) => {
+                if self.settings.local_library_folders.remove(&name).is_some() {
+                    self.mark_settings_dirty();
+                }
+            }
             Action::FindPlaylistSongs(query) => {
-                if let Some(Dialog::AddPlaylistSongs {
-                    request, results, ..
-                }) = &mut self.dialog
+                if let Some(
+                    Dialog::AddPlaylistSongs {
+                        request, results, ..
+                    }
+                    | Dialog::AddQueueSongs {
+                        request, results, ..
+                    },
+                ) = &mut self.dialog
                     && request.is_none()
                     && !query.trim().is_empty()
                 {
@@ -13936,6 +14247,16 @@ impl App {
                     *results = Loadable::Loading;
                     self.backend
                         .api(ApiRequest::FindPlaylistSongs { serial, query });
+                }
+            }
+            Action::LoadQueueSongCollection(page) => {
+                if page == Page::Home {
+                    if self.library.playlists.needs_load() {
+                        self.load_playlists();
+                    }
+                } else {
+                    self.touch_page(&page);
+                    self.ensure_loaded(page);
                 }
             }
             Action::LoadPlaylistSuggestions => {
@@ -14204,6 +14525,77 @@ impl App {
                 self.settings.sidebar_visible = !self.settings.sidebar_visible;
                 self.settings_dirty = true;
             }
+            Action::ImportPrivateMusic => {
+                if !self.offline && !self.private_importing {
+                    self.private_importing = true;
+                    self.backend.import_private_music();
+                }
+            }
+            Action::PlayPrivateMusic(path) => {
+                if self.private_music.contains(&path) {
+                    self.stop_private_music();
+                    if self.believed_playing() {
+                        self.toggle_play();
+                    }
+                    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    self.private_playing = Some((path.clone(), Arc::clone(&cancelled)));
+                    self.backend.send(Command::PlayPrivateMusic {
+                        path,
+                        cancelled,
+                        volume: self.settings.volume,
+                    });
+                }
+            }
+            Action::StopPrivateMusic => self.stop_private_music(),
+            Action::SetSleepTimer(duration) => {
+                self.sleep_until = duration.map(|duration| Instant::now() + duration);
+                if let Some(duration) = duration {
+                    ctx.request_repaint_after(duration);
+                }
+            }
+            Action::SetFocusTimer(duration) => {
+                self.focus_until = duration.map(|duration| Instant::now() + duration);
+                if let Some(duration) = duration {
+                    self.leave_lyrics_fullscreen(ctx);
+                    ctx.request_repaint_after(duration.min(Duration::from_secs(1)));
+                } else {
+                    self.show_focus_lyrics = false;
+                }
+                ctx.request_repaint();
+            }
+            Action::ToggleFocusLyrics => {
+                if self.focus_until.is_some() {
+                    self.show_focus_lyrics = !self.show_focus_lyrics;
+                    if self.show_focus_lyrics && self.private_playing.is_none() {
+                        self.lyrics_following = true;
+                        self.lyrics_line_shown = None;
+                        self.request_lyrics();
+                    }
+                    ctx.request_repaint();
+                }
+            }
+            Action::ToggleSmartShuffleExclusion(uri) => {
+                if !self.settings.smart_shuffle_excluded.remove(&uri) {
+                    self.settings.smart_shuffle_excluded.insert(uri);
+                }
+                self.mark_settings_dirty();
+            }
+            Action::ToggleNowPlayingPanel => {
+                if self.show_queue_panel
+                    || self.show_lyrics_panel
+                    || self.show_friends_panel
+                    || self.mix_panel.is_some()
+                {
+                    self.show_queue_panel = false;
+                    self.show_lyrics_panel = false;
+                    self.show_friends_panel = false;
+                    self.mix_panel = None;
+                    self.show_now_playing_panel = true;
+                } else {
+                    self.show_now_playing_panel = !self.show_now_playing_panel;
+                }
+            }
+            Action::ToggleNowPlayingCompact => self.now_playing_compact = !self.now_playing_compact,
             Action::ToggleQueuePanel => {
                 self.mix_panel = None;
                 self.show_queue_panel = !self.show_queue_panel;
@@ -14681,6 +15073,10 @@ impl App {
                     runtime.input(view, input, modifiers, std::time::Instant::now());
                 }
             }
+            Action::ToggleMiniPlayer => {
+                self.show_mini_player = !self.show_mini_player;
+                ctx.request_repaint();
+            }
             Action::ToggleWinampWindow => {
                 // One window at a time: this one closes and the loop in
                 // `main` opens the other kind where each was last.
@@ -14873,6 +15269,102 @@ impl App {
             }
             Action::OpenSkinsFolder => self.open_folder(self.dirs.skins_dir()),
             Action::ChooseLocalFilesFolder => self.backend.choose_local_files_folder(),
+            Action::CreateSongFolder { playlist, name } => {
+                let name: String = name.trim().chars().take(80).collect();
+                if name.is_empty() || name.chars().any(char::is_control) {
+                    return;
+                }
+                let folders = self
+                    .settings
+                    .playlist_song_folders
+                    .entry(playlist)
+                    .or_default();
+                if folders
+                    .keys()
+                    .any(|existing| existing.to_lowercase() == name.to_lowercase())
+                {
+                    self.toast_error(gettext(
+                        self.locale,
+                        "A song folder with that name already exists.",
+                    ));
+                } else {
+                    folders.insert(name, Default::default());
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::DeleteSongFolder { playlist, name } => {
+                if let Some(folders) = self.settings.playlist_song_folders.get_mut(&playlist)
+                    && folders.remove(&name).is_some()
+                {
+                    if folders.is_empty() {
+                        self.settings.playlist_song_folders.remove(&playlist);
+                    }
+                    self.song_folders_revision = self.song_folders_revision.wrapping_add(1);
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::SetSongFolderMembers {
+                playlist,
+                name,
+                uris,
+                include,
+            } => {
+                if let Some(members) = self
+                    .settings
+                    .playlist_song_folders
+                    .get_mut(&playlist)
+                    .and_then(|folders| folders.get_mut(&name))
+                {
+                    let mut changed = false;
+                    for uri in uris.into_iter().filter(|uri| !uri.is_empty()) {
+                        changed |= if include {
+                            members.insert(uri)
+                        } else {
+                            members.remove(&uri)
+                        };
+                    }
+                    if changed {
+                        self.song_folders_revision = self.song_folders_revision.wrapping_add(1);
+                        self.mark_settings_dirty();
+                    }
+                }
+            }
+            Action::TransferPlaylist {
+                id,
+                name,
+                duplicate,
+            } => {
+                if !self.playlist_transfer_busy {
+                    if duplicate && !self.network_reachable {
+                        self.toast_error(gettext(
+                            self.locale,
+                            "Connect to Spotify to duplicate a playlist.",
+                        ));
+                        return;
+                    }
+                    self.playlist_transfer_busy = true;
+                    if let Some(rows) = self
+                        .playlist_pages
+                        .get(&id)
+                        .filter(|page| page.items.is_complete())
+                        .map(|page| page.items.items.clone())
+                    {
+                        self.finish_playlist_transfer(name, duplicate, rows);
+                    } else if self.network_reachable {
+                        self.backend.api(ApiRequest::PlaylistTransfer {
+                            id,
+                            name,
+                            duplicate,
+                        });
+                    } else {
+                        self.playlist_transfer_busy = false;
+                        self.toast_error(gettext(
+                            self.locale,
+                            "Connect to Spotify to load the complete playlist first.",
+                        ));
+                    }
+                }
+            }
             Action::ForgetLocalFilesFolder => self.set_local_files_folder(None),
             Action::OpenLocalFilesFolder => {
                 if let Some(folder) = self.settings.local_files_folder() {
@@ -15714,9 +16206,9 @@ impl App {
     /// Keeps the current track in the window and taskbar title (#94).
     fn sync_window_title(&mut self, ctx: &egui::Context) {
         let title = match self.now_playing().filter(|now| now.playing) {
-            Some(now) if now.subtitle.is_empty() => format!("{} - Spotifast", now.title),
+            Some(now) if now.subtitle.is_empty() => format!("{} - Meowify", now.title),
             Some(now) => format!("{} - {}", now.subtitle, now.title),
-            None => "Spotifast".to_string(),
+            None => "Meowify".to_string(),
         };
         if title != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -15775,6 +16267,9 @@ impl App {
             crate::ui::winamp::show(self, ui);
         } else {
             crate::ui::show(self, ui);
+            if self.show_mini_player {
+                crate::ui::mini_player::show(self, ctx);
+            }
         }
         self.apply_actions(ctx);
         let autoscroll = self.autoscroll.finish(
@@ -15972,6 +16467,7 @@ impl App {
 
     /// Final teardown at real quit.
     pub fn shutdown(&mut self) {
+        self.stop_private_music();
         // Quit on a trip from a skin: the next start opens the mini player,
         // not the main window the trip borrowed.
         if std::mem::take(&mut self.skin_return) {
@@ -16528,6 +17024,84 @@ mod tests {
     use crate::api::models::{
         Episode, Image, Page as ApiPage, ResumePoint, SavedEpisode, SavedTrack, SearchResults,
     };
+
+    #[test]
+    fn playlist_song_folders_store_members_locally_and_remove_membership_independently() {
+        let mut app = test_app("playlist-song-folders");
+        let ctx = egui::Context::default();
+        let playlist = "playlist-a".to_owned();
+        let folder = "Warm-up".to_owned();
+        let uris = vec![
+            "spotify:track:one".to_owned(),
+            "spotify:track:two".to_owned(),
+        ];
+        app.apply(
+            Action::CreateSongFolder {
+                playlist: playlist.clone(),
+                name: folder.clone(),
+            },
+            &ctx,
+        );
+        app.apply(
+            Action::SetSongFolderMembers {
+                playlist: playlist.clone(),
+                name: folder.clone(),
+                uris: uris.clone(),
+                include: true,
+            },
+            &ctx,
+        );
+        let restored: Settings =
+            serde_json::from_value(serde_json::to_value(&app.settings).unwrap()).unwrap();
+        assert_eq!(restored.playlist_song_folders[&playlist][&folder].len(), 2);
+        app.apply(
+            Action::SetSongFolderMembers {
+                playlist: playlist.clone(),
+                name: folder.clone(),
+                uris: vec![uris[0].clone()],
+                include: false,
+            },
+            &ctx,
+        );
+        assert_eq!(
+            app.settings.playlist_song_folders[&playlist][&folder]
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![&uris[1]]
+        );
+        app.apply(
+            Action::DeleteSongFolder {
+                playlist,
+                name: folder,
+            },
+            &ctx,
+        );
+        assert!(app.settings.playlist_song_folders.is_empty());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn timer_deadlines_end_focus_and_pause_local_playback() {
+        let mut app = test_app("timer-deadlines");
+        app.local_ready = true;
+        app.local.playback = Playback::Playing;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:current".into(),
+            ..Default::default()
+        });
+        let expired = Instant::now() - Duration::from_secs(1);
+        app.sleep_until = Some(expired);
+        app.focus_until = Some(expired);
+        app.tick(&egui::Context::default());
+        assert!(app.sleep_until.is_none());
+        assert!(app.focus_until.is_none());
+        assert!(
+            app.backend
+                .take_player_commands()
+                .contains(&PlayerCommand::Pause)
+        );
+        app.backend.shutdown();
+    }
 
     #[test]
     fn smart_shuffle_favorite_seeds_radio_but_already_liked_tracks_are_not_suggestions() {

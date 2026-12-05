@@ -513,19 +513,26 @@ impl ApiClient {
         *self.cooldown_until.lock().await > Instant::now()
     }
 
-    async fn wait_for_cooldown(&self) {
+    async fn wait_for_cooldown(&self, queue_write: bool) -> Result<()> {
         loop {
             let until = *self.cooldown_until.lock().await;
             let Some(wait) = until.checked_duration_since(Instant::now()) else {
-                return;
+                return Ok(());
             };
+            if !queue_write && wait > MAX_RETRY_AFTER {
+                return Err(ApiError::RateLimited);
+            }
             tokio::time::sleep(wait).await;
         }
     }
 
     pub(super) async fn extend_cooldown(&self, wait: Duration) {
         let mut until = self.cooldown_until.lock().await;
-        *until = (*until).max(Instant::now() + wait);
+        let now = Instant::now();
+        let deadline = now
+            .checked_add(wait)
+            .unwrap_or_else(|| now + Duration::from_secs(365 * 24 * 60 * 60));
+        *until = (*until).max(deadline);
     }
 
     // ---- transport -------------------------------------------------------
@@ -575,7 +582,7 @@ impl ApiClient {
                 .map_err(|_| ApiError::NotSignedIn)?;
             // After the permit: a 429 answered while this request queued has
             // extended the cooldown, and sending now would only earn another.
-            self.wait_for_cooldown().await;
+            self.wait_for_cooldown(queue_write).await?;
             let token = provider.access_token().await?;
             let mut request = self
                 .http
@@ -612,14 +619,8 @@ impl ApiClient {
                 if is_quota_exhausted(&text) {
                     return Err(ApiError::QuotaExhausted);
                 }
-                // A rejected queue append is safe to retry. Keep its place
-                // in the write lock and honor the full server-requested wait.
-                // Other requests retain their existing bounded retry policy.
-                let wait = if queue_write {
-                    wait
-                } else {
-                    wait.min(MAX_RETRY_AFTER)
-                };
+                // Keep the full cooldown even when the current request will
+                // return early instead of spending that long waiting.
                 log::warn!("Spotify rate limit source={} wait={wait:?}", self.source);
                 self.activity.note_rate_limit(self.source);
                 log::info!(
@@ -629,7 +630,7 @@ impl ApiClient {
                 );
                 drop(permit);
                 self.extend_cooldown(wait).await;
-                if !queue_write && attempt > RATE_LIMIT_RETRIES {
+                if !queue_write && (wait > MAX_RETRY_AFTER || attempt > RATE_LIMIT_RETRIES) {
                     return Err(ApiError::RateLimited);
                 }
                 continue;
@@ -976,6 +977,25 @@ impl ApiClient {
             .collect())
     }
 
+    pub async fn whole_playlist(&self, id: &str) -> Result<Vec<PlaylistItem>> {
+        let mut rows = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page = self.playlist_items(id, offset, 50).await?;
+            let next = offset.checked_add(page.limit.max(page.items.len() as u32));
+            let more = page.next.is_some();
+            rows.extend(page.items);
+            if !more {
+                return Ok(rows);
+            }
+            offset = next
+                .filter(|next| *next > offset && *next <= 20_000)
+                .ok_or_else(|| {
+                    ApiError::Decode("Spotify returned invalid playlist pagination.".into())
+                })?;
+        }
+    }
+
     pub async fn create_playlist(
         &self,
         name: &str,
@@ -1039,21 +1059,26 @@ impl ApiClient {
         &self,
         id: &str,
         uris: &[String],
-        position: Option<u32>,
+        mut position: Option<u32>,
     ) -> Result<Option<String>> {
-        let mut body = json!({ "uris": uris });
-        if let Some(position) = position {
-            body["position"] = json!(position);
+        let mut snapshot = None;
+        for chunk in uris.chunks(100) {
+            let mut body = json!({ "uris": chunk });
+            if let Some(at) = position {
+                body["position"] = json!(at);
+                position = Some(at.saturating_add(chunk.len() as u32));
+            }
+            let value = self
+                .write(
+                    Method::POST,
+                    &format!("/playlists/{id}/items"),
+                    &[],
+                    Some(&body),
+                )
+                .await?;
+            snapshot = Self::snapshot(value);
         }
-        let value = self
-            .write(
-                Method::POST,
-                &format!("/playlists/{id}/items"),
-                &[],
-                Some(&body),
-            )
-            .await?;
-        Ok(Self::snapshot(value))
+        Ok(snapshot)
     }
 
     pub async fn remove_playlist_items(
@@ -1438,6 +1463,30 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn long_public_retry_after_stops_requests_for_the_full_cooldown() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = client_with_token(
+            Some(format!("http://{}", listener.local_addr().unwrap())),
+            "test-only",
+        );
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0; 4096];
+            assert!(socket.read(&mut buffer).await.unwrap() > 0);
+            socket.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+        });
+        for _ in 0..2 {
+            let result = tokio::time::timeout(Duration::from_secs(5), client.me())
+                .await
+                .unwrap();
+            assert!(matches!(result, Err(ApiError::RateLimited)));
+        }
+        assert!(*client.cooldown_until.lock().await > Instant::now() + Duration::from_secs(110));
+        server.await.unwrap();
     }
 
     /// An extreme server header cannot turn a short recovery into a day-long wait.

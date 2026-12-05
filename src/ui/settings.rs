@@ -6,7 +6,9 @@ use crate::api::models::pick_image;
 use crate::app::App;
 use crate::i18n::{gettext, ngettext, pgettext};
 use crate::model::{Action, Dialog};
-use crate::settings::{LanguageChoice, ProxyMode, ThemeChoice};
+use crate::settings::{
+    LanguageChoice, NowPlayingWidget, NowPlayingWidgetWeight, ProxyMode, TIMER_MINUTES, ThemeChoice,
+};
 use crate::theme::{self, Icon, Palette};
 use crate::winamp::SkinKind;
 
@@ -469,6 +471,9 @@ pub(super) enum SettingsTab {
     #[default]
     All,
     Account,
+    Timers,
+    NowPlaying,
+    Extensions,
     Playback,
     Appearance,
     System,
@@ -485,6 +490,9 @@ pub(super) fn sidebar(app: &App, ui: &mut egui::Ui) -> SettingsTab {
         for (tab, label) in [
             (SettingsTab::All, "All settings"),
             (SettingsTab::Account, "Account"),
+            (SettingsTab::Timers, "Timers"),
+            (SettingsTab::NowPlaying, "Now Playing"),
+            (SettingsTab::Extensions, "Extensions"),
             (SettingsTab::Playback, "Playback"),
             (SettingsTab::Appearance, "Appearance"),
             (SettingsTab::System, "System settings"),
@@ -516,6 +524,310 @@ pub(super) fn sidebar(app: &App, ui: &mut egui::Ui) -> SettingsTab {
     }
     ui.data_mut(|data| data.insert_temp(id, selected));
     selected
+}
+
+fn timer_settings(app: &mut App, ui: &mut egui::Ui, needle: &str, changed: &mut bool) -> bool {
+    let locale = app.locale;
+    let palette = app.palette;
+    let title = gettext(locale, "Timers");
+    let rows = [
+        RowText::new(
+            gettext(locale, "Sleep timer"),
+            gettext(locale, "Pause playback when the timer ends."),
+        ),
+        RowText::new(
+            gettext(locale, "Focus mode"),
+            gettext(locale, "Show the countdown and player in a minimal view."),
+        ),
+    ];
+    if !section_matches(needle, &title, &rows) {
+        return false;
+    }
+    section(ui, &palette, &title, |ui| {
+        for (index, row) in rows.iter().enumerate() {
+            let focus = index == 1;
+            let (minutes, deadline) = if focus {
+                (&mut app.settings.focus_minutes, app.focus_until)
+            } else {
+                (&mut app.settings.sleep_minutes, app.sleep_until)
+            };
+            let set_timer = if focus {
+                Action::SetFocusTimer
+            } else {
+                Action::SetSleepTimer
+            };
+            filtered_row_sized(ui, &palette, needle, &title, row, 230.0, |ui| {
+                ui.push_id(index, |ui| {
+                    let label = gettext(
+                        locale,
+                        match (focus, deadline.is_some()) {
+                            (true, true) => "Restart focus",
+                            (true, false) => "Start focus",
+                            (false, true) => "Restart sleep timer",
+                            (false, false) => "Start sleep timer",
+                        },
+                    );
+                    if theme::pill_button(ui, &palette, &label, true).clicked() {
+                        let count = (*minutes).clamp(*TIMER_MINUTES.start(), *TIMER_MINUTES.end());
+                        app.actions
+                            .push(set_timer(Some(std::time::Duration::from_secs(
+                                u64::from(count) * 60,
+                            ))));
+                    }
+                    *changed |= ui
+                        .add(
+                            egui::DragValue::new(minutes)
+                                .range(TIMER_MINUTES)
+                                .suffix(" min"),
+                        )
+                        .on_hover_text(gettext(locale, "Duration in minutes"))
+                        .changed();
+                });
+            });
+            if row.matches(needle, &title)
+                && let Some(deadline) = deadline
+            {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(1));
+                ui.horizontal(|ui| {
+                    ui.label(super::now_playing::timer_text(deadline));
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        None,
+                        &gettext(locale, "Cancel timer"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(set_timer(None));
+                    }
+                });
+                ui.add_space(10.0);
+            }
+        }
+    });
+    true
+}
+
+fn now_playing_settings(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    needle: &str,
+    changed: &mut bool,
+) -> bool {
+    let locale = app.locale;
+    let palette = app.palette;
+    let title = gettext(locale, "Now Playing");
+    let weights = &mut app.settings.now_playing_widgets;
+    let candidates: Vec<_> = NowPlayingWidget::ALL
+        .iter()
+        .copied()
+        .filter(|widget| !weights.iter().any(|entry| entry.widget == *widget))
+        .collect();
+    let help = RowText::new(
+        gettext(locale, "Panel widgets"),
+        gettext(
+            locale,
+            "Set each widget’s weight. Higher weights appear first.",
+        ),
+    );
+    let labels = |kind| super::now_playing::widget_label(locale, kind);
+    if !help.matches(needle, &title)
+        && !NowPlayingWidget::ALL
+            .into_iter()
+            .any(|kind| row_matches(needle, &labels(kind), ""))
+    {
+        return false;
+    }
+    section(ui, &palette, &title, |ui| {
+        widgets::setting_row(ui, &palette, &help.title, &help.description, |ui| {
+            ui.add_enabled_ui(!candidates.is_empty(), |ui| {
+                ui.menu_button(gettext(locale, "Add widget"), |ui| {
+                    for widget in candidates {
+                        if ui.button(labels(widget)).clicked() {
+                            weights.push(NowPlayingWidgetWeight { widget, weight: 40 });
+                            *changed = true;
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        });
+        let mut remove = None;
+        for (index, entry) in weights.iter_mut().enumerate() {
+            let label = labels(entry.widget);
+            let description = match entry.widget {
+                NowPlayingWidget::Video => gettext(locale, "Open the current item in Spotify."),
+                NowPlayingWidget::Jam => gettext(locale, "Open Spotify’s Jam instructions."),
+                NowPlayingWidget::Mix => gettext(
+                    locale,
+                    "Open Spotifast’s mix controls for the current playlist.",
+                ),
+                _ => "".into(),
+            };
+            let row = RowText::new(label, description);
+            filtered_row(ui, &palette, needle, &title, &row, |ui| {
+                ui.push_id(entry.widget as u8, |ui| {
+                    if theme::icon_button(
+                        ui,
+                        Icon::Trash,
+                        16.0,
+                        palette.secondary,
+                        palette.text,
+                        &gettext(locale, "Remove widget"),
+                    )
+                    .clicked()
+                    {
+                        remove = Some(index);
+                    }
+                    *changed |= ui
+                        .add(egui::DragValue::new(&mut entry.weight).range(1..=100))
+                        .on_hover_text(gettext(locale, "Widget weight"))
+                        .changed();
+                });
+            });
+        }
+        if let Some(index) = remove {
+            weights.remove(index);
+            *changed = true;
+        }
+    });
+    true
+}
+
+fn extension_settings(app: &mut App, ui: &mut egui::Ui, needle: &str, changed: &mut bool) -> bool {
+    let locale = app.locale;
+    let palette = app.palette;
+    let title = gettext(locale, "Extensions");
+    let rows = [
+        RowText::new(
+            gettext(locale, "Import plugin"),
+            gettext(locale, "Paste an SDK manifest to install a local preset."),
+        ),
+        RowText::new(
+            gettext(locale, "Custom themes"),
+            gettext(
+                locale,
+                "Open the folder where Spotifast reads theme JSON files.",
+            ),
+        ),
+    ];
+    if !section_matches(needle, &title, &rows)
+        && !app
+            .settings
+            .extensions
+            .iter()
+            .any(|extension| row_matches(needle, &extension.name, &extension.id))
+    {
+        return false;
+    }
+    section(ui, &palette, &title, |ui| {
+        filtered_row(ui, &palette, needle, &title, &rows[1], |ui| {
+            if theme::pill_button(ui, &palette, &gettext(locale, "Open themes folder"), false)
+                .clicked()
+            {
+                app.actions.push(Action::OpenThemesFolder);
+            }
+        });
+        if rows[0].matches(needle, &title) {
+            widgets::setting_note(ui, &palette, &rows[0].title, &rows[0].description);
+            let draft_id = egui::Id::new("extension-manifest-draft");
+            let mut draft = ui
+                .data(|data| data.get_temp::<String>(draft_id))
+                .unwrap_or_default();
+            let mut error = ui.data(|data| data.get_temp::<String>(draft_id.with("error")));
+            if ui
+                .add(
+                    egui::TextEdit::multiline(&mut draft)
+                        .id(draft_id)
+                        .code_editor()
+                        .desired_rows(5)
+                        .desired_width(ui.available_width())
+                        .hint_text(gettext(locale, "Plugin manifest JSON")),
+                )
+                .changed()
+            {
+                error = None;
+            }
+            if theme::pill_button(ui, &palette, &gettext(locale, "Install plugin"), false).clicked()
+            {
+                match crate::extensions::Extension::parse(&draft) {
+                    Ok(extension) => {
+                        let installed = &mut app.settings.extensions;
+                        if let Some(existing) =
+                            installed.iter_mut().find(|entry| entry.id == extension.id)
+                        {
+                            *existing = extension;
+                            *changed = true;
+                        } else if installed.len() < crate::extensions::MAX_EXTENSIONS {
+                            installed.push(extension);
+                            *changed = true;
+                        } else {
+                            error = Some(
+                                gettext(locale, "Remove a plugin before installing another.")
+                                    .into_owned(),
+                            );
+                        }
+                        if error.is_none() {
+                            draft.clear();
+                        }
+                    }
+                    Err(message) => error = Some(gettext(locale, message).into_owned()),
+                }
+            }
+            if let Some(message) = &error {
+                theme::subtle(ui, &palette, message);
+            }
+            ui.data_mut(|data| {
+                data.insert_temp(draft_id, draft);
+                data.insert_temp(draft_id.with("error"), error);
+            });
+            ui.add_space(12.0);
+        }
+        let mut apply = None;
+        let mut remove = None;
+        for (index, extension) in app.settings.extensions.iter().enumerate() {
+            let row = RowText::new(extension.name.as_str(), extension.id.as_str());
+            filtered_row(ui, &palette, needle, &title, &row, |ui| {
+                ui.push_id(index, |ui| {
+                    if theme::icon_button(
+                        ui,
+                        Icon::Trash,
+                        16.0,
+                        palette.secondary,
+                        palette.text,
+                        &gettext(locale, "Remove plugin"),
+                    )
+                    .clicked()
+                    {
+                        remove = Some(index);
+                    }
+                    if theme::pill_button(ui, &palette, &gettext(locale, "Apply preset"), false)
+                        .clicked()
+                    {
+                        apply = Some(index);
+                    }
+                });
+            });
+        }
+        if let Some(index) = apply {
+            let extension = app.settings.extensions[index].clone();
+            match extension.validate() {
+                Ok(()) => {
+                    extension.apply(&mut app.settings);
+                    *changed = true;
+                    app.toast(gettext(locale, "Plugin preset applied"));
+                }
+                Err(message) => app.toast_error(gettext(locale, message)),
+            }
+        }
+        if let Some(index) = remove {
+            app.settings.extensions.remove(index);
+            *changed = true;
+        }
+    });
+    true
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -637,14 +949,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         )
         .when(in_use),
         RowText::new(
-            gettext(locale, "Authorize your Client ID"),
             gettext(
                 locale,
-                "Spotify opens in your browser to verify the account.",
+                if in_use {
+                    "Browser sign-in"
+                } else {
+                    "Authorize your Client ID"
+                },
+            ),
+            gettext(
+                locale,
+                "Authorize Spotifast with your Client ID on Spotify’s sign-in page.",
             ),
         )
-        .when(!in_use && wanted.is_some()),
+        .when(wanted.is_some()),
         RowText::new(sign_out.clone(), account.clone()),
+        RowText::new(
+            gettext(locale, "Spotify browser session"),
+            gettext(
+                locale,
+                "Open Spotify in your default browser to sign in or use Spotify’s web features.",
+            ),
+        ),
+        RowText::new(
+            gettext(locale, "Spotify profile"),
+            gettext(
+                locale,
+                "Account ID, country, subscription, and Spotify account page.",
+            ),
+        ),
     ];
     if show_tab(SettingsTab::Account) && section_matches(&needle, &account, &account_rows) {
         any_visible = true;
@@ -755,16 +1088,63 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
             if in_use {
                 filtered_row(ui, &palette, &needle, &account, &account_rows[2], |_| {});
-            } else if wanted.is_some() {
-                filtered_row(ui, &palette, &needle, &account, &account_rows[3], |ui| {
-                    if theme::pill_button(ui, &palette, &gettext(locale, "Authorize"), true)
-                        .clicked()
-                    {
-                        app.actions.push(Action::ConfigurePersonalWebApp);
+            }
+            filtered_row(ui, &palette, &needle, &account, &account_rows[3], |ui| {
+                if theme::pill_button(ui, &palette, &gettext(locale, "Authorize"), !in_use)
+                    .clicked()
+                {
+                    app.actions.push(if in_use {
+                        Action::SignIn
+                    } else {
+                        Action::ConfigurePersonalWebApp
+                    });
+                }
+            });
+            filtered_row(ui, &palette, &needle, &account, &account_rows[5], |ui| {
+                if theme::pill_button(ui, &palette, &gettext(locale, "Open Spotify"), false)
+                    .clicked()
+                {
+                    app.actions
+                        .push(Action::OpenUrl("https://open.spotify.com/".into()));
+                }
+            });
+            filtered_row(ui, &palette, &needle, &account, &account_rows[6], |ui| {
+                if theme::pill_button(ui, &palette, &gettext(locale, "Open account"), false)
+                    .clicked()
+                {
+                    app.actions.push(Action::OpenUrl(
+                        "https://www.spotify.com/account/overview/".into(),
+                    ));
+                }
+            });
+            if account_rows[6].matches(&needle, &account)
+                && let Some(user) = &app.user
+            {
+                for (label, value) in [
+                    ("Account ID", Some(user.id.as_str())),
+                    ("Country", user.country.as_deref()),
+                    ("Subscription", user.product.as_deref()),
+                ] {
+                    if let Some(value) = value.filter(|value| !value.is_empty()) {
+                        ui.horizontal_wrapped(|ui| {
+                            theme::subtle(ui, &palette, &gettext(locale, label));
+                            ui.add(egui::Label::new(value).selectable(true));
+                        });
                     }
-                });
+                }
+                ui.add_space(10.0);
             }
         });
+    }
+
+    if show_tab(SettingsTab::Timers) {
+        any_visible |= timer_settings(app, ui, &needle, &mut changed);
+    }
+    if show_tab(SettingsTab::NowPlaying) {
+        any_visible |= now_playing_settings(app, ui, &needle, &mut changed);
+    }
+    if show_tab(SettingsTab::Extensions) {
+        any_visible |= extension_settings(app, ui, &needle, &mut changed);
     }
 
     let (status, detail, action) = match &app.local_playback {
@@ -1940,7 +2320,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         .collect();
                     let mut cards = vec![Card {
                         key: BUILT_IN,
-                        label: "Spotifast",
+                        label: "Meowify",
                     }];
                     cards.extend(kept.iter().map(|index| Card {
                         key: &choices[*index].name,
@@ -2548,7 +2928,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let source_code = gettext(locale, "Source code");
     let about_rows = [
         RowText::new(
-            format!("Spotifast {}", env!("CARGO_PKG_VERSION")),
+            format!("Meowify {}", env!("CARGO_PKG_VERSION")),
             built_with.clone(),
         ),
         RowText::new(
@@ -2565,7 +2945,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.vertical(|ui| {
                     theme::text(
                         ui,
-                        format!("Spotifast {}", env!("CARGO_PKG_VERSION")),
+                        format!("Meowify {}", env!("CARGO_PKG_VERSION")),
                         theme::semibold(15.0),
                         palette.text,
                     );
