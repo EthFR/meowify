@@ -198,6 +198,8 @@ See [The Queue's Rules](/queue/).
 
 Choose **Mini player** in the playback bar or its options menu to open an
 always-on-top window with the current cover, playback controls, and progress.
+The window follows the main app's theme. Use **Add to playlist** to find a
+destination for the current song, or **More** for the song menu.
 Use **Return to Meowify** to close the mini player and focus the main window.
 
 The **Shuffle** button beside **Play** selects the playback order without

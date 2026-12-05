@@ -82,6 +82,7 @@ Spotify lyrics without changing players.
 | **Themes** | Choose light, dark, system appearance, or custom colours, with one theme for light mode and one for dark mode that switch with the system. On Omarchy, follow your desktop theme, in the panel, selection and muted shades each theme defines ([details](https://spotifast.rocks/settings-and-files/#follow-an-omarchy-theme)). |
 | **Extensions** | Create local preset plugins for Now Playing and timers or build a color theme with the [Spotifast SDK](contrib/sdk/README.md). |
 | **Desktop controls** | Use keyboard shortcuts and media keys. Keep music playing from the tray when supported by your desktop and settings, and start Spotifast with your computer, with its window or in the tray. |
+| **Artwork mini player** | Keep the current cover, transport, and progress above your other windows. Add the playing song to a playlist or open its song menu. |
 | **Winamp mini player** | Use classic skins with an equalizer, playlist, and animated sound displays. |
 | **MilkDrop** | Watch music-reactive visuals in a separate window or full screen. See platform availability below. |
 

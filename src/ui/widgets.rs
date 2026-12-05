@@ -787,23 +787,30 @@ fn add_to_playlist_menu(ui: &mut Ui, app: &mut App, items: &[PlayableItem]) {
         &palette,
         Some(Icon::ListPlus),
         &gettext(app.locale, "Add to playlist"),
-        |ui| {
-            let frame = ui.ctx().cumulative_frame_nr();
-            let previous = ui
-                .data(|data| data.get_temp::<(u64, String)>(query_id))
-                .filter(|(last_frame, _)| frame.saturating_sub(*last_frame) <= 1);
-            let fresh = previous.is_none();
-            let mut query = previous.map(|(_, query)| query).unwrap_or_default();
-            let field = playlist_picker(ui, app, items, &mut query, None);
-            if fresh {
-                field.request_focus();
-            }
-            ui.data_mut(|data| data.insert_temp(query_id, (frame, query)));
-        },
+        |ui| draw_playlist_picker(ui, app, items, query_id),
     );
     if opened.is_none() {
         ui.data_mut(|data| data.remove::<(u64, String)>(query_id));
     }
+}
+
+pub(super) fn draw_playlist_picker(
+    ui: &mut Ui,
+    app: &mut App,
+    items: &[PlayableItem],
+    query_id: egui::Id,
+) {
+    let frame = ui.ctx().cumulative_frame_nr();
+    let previous = ui
+        .data(|data| data.get_temp::<(u64, String)>(query_id))
+        .filter(|(last_frame, _)| frame.saturating_sub(*last_frame) <= 1);
+    let fresh = previous.is_none();
+    let mut query = previous.map(|(_, query)| query).unwrap_or_default();
+    let field = playlist_picker(ui, app, items, &mut query, None);
+    if fresh {
+        field.request_focus();
+    }
+    ui.data_mut(|data| data.insert_temp(query_id, (frame, query)));
 }
 
 /// The heart's choices while its menu is open: whether the playing song
@@ -1034,7 +1041,7 @@ pub(crate) fn playlist_picker(
     // The popup lays out within last frame's size, so a list a filter has
     // shrunk would stay that short once the filter is cleared. Asking for
     // the full height lets it grow back; it still shrinks to fit its rows.
-    let list_height = 320.0;
+    let list_height = (ui.ctx().content_rect().height() - 112.0).clamp(80.0, 320.0);
     let art = app.backend.art().clone();
     // Every row's cover, read in one pass over the library.
     let covers: std::collections::HashMap<String, String> = app

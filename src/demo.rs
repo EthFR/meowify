@@ -4881,6 +4881,11 @@ mod tests {
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         let button = accessible_node(&tree, "Mini player", Role::Button);
+        let main_buttons: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter_map(|(id, node)| (node.role() == Role::Button).then_some(*id))
+            .collect();
         accessible_frame(
             &ctx,
             &mut app,
@@ -4889,6 +4894,40 @@ mod tests {
         assert!(app.show_mini_player && !app.settings.winamp_window);
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let mini_button = |label| {
+            tree.nodes
+                .iter()
+                .find(|(id, node)| {
+                    node.label() == Some(label)
+                        && node.role() == Role::Button
+                        && !main_buttons.contains(id)
+                })
+                .unwrap_or_else(|| panic!("missing mini player button {label:?}"))
+                .0
+        };
+        let more = mini_button("More");
+        let add = mini_button("Add to playlist");
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(more, AccessibleAction::Click, None)],
+        );
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, "Add to queue", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(more, AccessibleAction::Click, None)],
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(add, AccessibleAction::Click, None)],
+        );
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, "Filter playlists", Role::TextInput);
         let close = accessible_node(&tree, "Close mini player", Role::Button);
         accessible_frame(
             &ctx,
