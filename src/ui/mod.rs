@@ -467,7 +467,6 @@ enum MediaSection {
 fn media_section(page: &Page, filter: crate::model::SearchFilter) -> Option<MediaSection> {
     match page {
         Page::Home => Some(MediaSection::Music),
-        Page::Podcasts => Some(MediaSection::Podcasts),
         Page::Search if filter == crate::model::SearchFilter::Audiobooks => {
             Some(MediaSection::Audiobooks)
         }
