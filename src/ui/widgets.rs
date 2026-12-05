@@ -280,7 +280,7 @@ fn paint_cover_url(
     true
 }
 
-fn paint_cover_texture(
+pub(super) fn paint_cover_texture(
     ui: &Ui,
     texture: egui::load::SizedTexture,
     rect: Rect,

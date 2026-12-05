@@ -4940,6 +4940,60 @@ mod tests {
     }
 
     #[test]
+    fn artwork_mini_player_fades_transport_with_artwork_hover() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("artwork-mini-player-hover");
+        let center = egui::pos2(168.0, 160.0);
+        let mut frame = |time, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(336.0, 458.0),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| crate::ui::mini_player::show(&mut app, ui.ctx()),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let scrim = |output: &egui::FullOutput| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.rect.contains(center)
+                            && rect.rect.width() >= 200.0
+                            && (rect.rect.width() - rect.rect.height()).abs() < 1.0
+                            && rect.fill.to_array()[..3] == [0, 0, 0]
+                            && rect.fill.a() > 0 =>
+                    {
+                        Some(rect.fill.a())
+                    }
+                    _ => None,
+                })
+                .unwrap_or(0)
+        };
+        let initial = frame(0.0, vec![]);
+        assert_eq!(scrim(&initial), 0);
+        let entering = frame(0.05, vec![egui::Event::PointerMoved(center)]);
+        let hovered = frame(0.3, vec![]);
+        assert!(scrim(&entering) < scrim(&hovered));
+        assert_eq!(scrim(&hovered), 124);
+        let tree = hovered.platform_output.accesskit_update.unwrap();
+        accessible_node(&tree, "Shuffle", Role::CheckBox);
+        accessible_node(&tree, "Repeat", Role::Button);
+        let leaving = frame(0.35, vec![egui::Event::PointerGone]);
+        assert!(scrim(&leaving) > 0);
+        assert_eq!(scrim(&frame(0.6, vec![])), 0);
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn focus_lyrics_use_large_type_on_wide_and_narrow_windows() {
         for width in [680.0, 1280.0] {
             let (ctx, mut app) = accessible_app(&format!("focus-large-lyrics-{width}"));

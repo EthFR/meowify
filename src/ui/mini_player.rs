@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use egui::{
-    Align, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, ViewportBuilder, ViewportClass,
-    ViewportCommand, ViewportId, WindowLevel, vec2,
+    Align, Color32, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, ViewportBuilder,
+    ViewportClass, ViewportCommand, ViewportId, WindowLevel, pos2, vec2,
 };
 
 use crate::app::{App, NowPlaying};
@@ -108,22 +108,27 @@ fn contents(app: &mut App, ui: &mut Ui, parent: ViewportId, native: bool) {
 
     ui.add_space(4.0);
     let height = if native {
-        (ui.available_height() - 116.0).max(140.0)
+        (ui.available_height() - 49.0).max(140.0)
     } else {
         260.0
     };
     let (art, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let cover = Rect::from_center_size(art.center(), egui::Vec2::splat(art.width().min(height)));
+    let artwork = now
+        .as_ref()
+        .and_then(|track| track.art_url.as_deref().or(track.art_small.as_deref()));
     widgets::playing_cover(
         ui,
         &palette,
         app.backend.art(),
         "mini-player",
-        now.as_ref()
-            .and_then(|track| track.art_url.as_deref().or(track.art_small.as_deref())),
+        artwork,
         cover,
         8.0,
     );
+    if let Some(now) = now.as_ref() {
+        artwork_controls(app, ui, now, artwork, cover);
+    }
     ui.add_space(3.0);
     let action_start = app.actions.len();
     track_footer(app, ui, now.as_ref());
@@ -140,25 +145,71 @@ fn contents(app: &mut App, ui: &mut Ui, parent: ViewportId, native: bool) {
     }) {
         return_to_main(app, ui.ctx(), parent);
     }
-    Frame::new()
-        .fill(palette.panel)
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(8, 3))
-        .show(ui, |ui| {
-            let width = ui.available_width();
-            let spacing = ui.spacing().item_spacing.x;
-            let controls_width = 36.0 + 2.0 * (18.0 + theme::ICON_BUTTON_PAD + 10.0);
-            ui.horizontal(|ui| {
-                ui.add_space(((width - controls_width) / 2.0 - spacing).max(0.0));
-                transport(app, ui, now.as_ref(), &palette);
-            });
-            timeline(app, ui, now.as_ref(), &palette);
-        });
     if now.as_ref().is_some_and(|track| track.playing) {
         ui.ctx().request_repaint_after(Duration::from_millis(200));
         ui.ctx()
             .request_repaint_after_for(Duration::from_millis(200), parent);
     }
+}
+
+fn artwork_controls(
+    app: &mut App,
+    ui: &mut Ui,
+    now: &NowPlaying,
+    artwork: Option<&str>,
+    cover: Rect,
+) {
+    let ctx = ui.ctx().clone();
+    let id = ui.make_persistent_id("artwork-controls");
+    let hovered = ui.rect_contains_pointer(cover);
+    let focused_control = ctx
+        .memory(|memory| memory.focused())
+        .and_then(|focused| ctx.read_response(focused))
+        .is_some_and(|response| {
+            response.has_focus()
+                && response.layer_id == ui.layer_id()
+                && cover.contains_rect(response.rect)
+        });
+    let seek_id = id.with("seek");
+    let revealed = hovered || focused_control || ctx.is_being_dragged(seek_id);
+    let opacity = ctx.animate_bool_with_time(id, revealed, crate::motion::seconds(&ctx, 0.16));
+    let mut overlay = ui.new_child(UiBuilder::new().id_salt(id).max_rect(cover));
+    overlay.multiply_opacity(opacity);
+    if opacity > 0.0 {
+        if let Some(texture) =
+            artwork.and_then(|url| app.softened_covers.texture(&ctx, app.backend.art(), url))
+        {
+            widgets::paint_cover_texture(
+                &overlay,
+                (&texture).into(),
+                cover,
+                egui::CornerRadius::same(8),
+                false,
+            );
+        }
+        overlay
+            .painter()
+            .rect_filled(cover, 8.0, Color32::from_black_alpha(124));
+    }
+    // The controls stay in the keyboard order even when their paint has faded out.
+    let palette = theme::Palette {
+        dark: true,
+        window: Color32::from_gray(23),
+        text: Color32::WHITE,
+        secondary: Color32::from_gray(218),
+        surface_hover: Color32::from_gray(105),
+        ..app.palette
+    };
+    if !now.can_control {
+        overlay.disable();
+    }
+    super::player_bar::transport_controls(app, &mut overlay, Some(now), &palette, cover.center());
+    let progress = Rect::from_min_max(
+        pos2(cover.left() + 9.0, cover.bottom() - 24.0),
+        pos2(cover.right() - 9.0, cover.bottom() - 8.0),
+    );
+    let mut progress_ui = overlay.new_child(UiBuilder::new().max_rect(progress));
+    timeline(app, &mut progress_ui, now, &palette, seek_id);
 }
 
 fn track_footer(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>) {
@@ -242,70 +293,9 @@ fn track_footer(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>) {
     });
 }
 
-fn transport(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>, palette: &theme::Palette) {
-    let playing = now.is_some_and(|track| track.playing);
-    ui.add_enabled_ui(now.is_some_and(|track| track.can_control), |ui| {
-        let locale = app.locale;
-        ui.spacing_mut().item_spacing.x = 10.0;
-        if theme::icon_button(
-            ui,
-            Icon::SkipBackFilled,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Previous"),
-        )
-        .clicked()
-        {
-            app.actions.push(Action::Previous);
-        }
-        if now.is_some_and(|track| track.loading) || app.any_play_pending() {
-            theme::circle_spinner(
-                ui,
-                36.0,
-                palette.text,
-                palette.window,
-                &gettext(locale, "Loading…"),
-            );
-        } else if theme::circle_button(
-            ui,
-            if playing {
-                Icon::PauseFilled
-            } else {
-                Icon::PlayFilled
-            },
-            36.0,
-            palette.text,
-            if palette.dark {
-                egui::Color32::WHITE
-            } else {
-                palette.text
-            },
-            palette.window,
-            &gettext(locale, if playing { "Pause" } else { "Play" }),
-        )
-        .clicked()
-        {
-            app.actions.push(Action::TogglePlay);
-        }
-        if theme::icon_button(
-            ui,
-            Icon::SkipForwardFilled,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "Next"),
-        )
-        .clicked()
-        {
-            app.actions.push(Action::Next);
-        }
-    });
-}
-
-fn timeline(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>, palette: &theme::Palette) {
-    let duration = now.map_or(0, |track| track.duration_ms);
-    let position = now.map_or(0, |track| track.position_ms).min(duration);
+fn timeline(app: &mut App, ui: &mut Ui, now: &NowPlaying, palette: &theme::Palette, id: egui::Id) {
+    let duration = now.duration_ms;
+    let position = now.position_ms.min(duration);
     let shown = app
         .seek_preview
         .map_or(position, |value| (value * duration as f32) as u32);
@@ -324,11 +314,9 @@ fn timeline(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>, palette: &them
             })
             .sum::<f32>();
     ui.horizontal(|ui| {
-        let id = ui.make_persistent_id("mini-player-seek");
         theme::text(ui, elapsed, font.clone(), palette.secondary);
-        ui.add_enabled_ui(
-            duration > 0 && now.is_some_and(|track| track.can_control),
-            |ui| match thin_slider(
+        ui.add_enabled_ui(duration > 0, |ui| {
+            match thin_slider(
                 ui,
                 palette,
                 id,
@@ -344,8 +332,8 @@ fn timeline(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>, palette: &them
                         .push(Action::Seek((value * duration as f32) as u32));
                 }
                 SliderEvent::None => {}
-            },
-        );
+            }
+        });
         theme::text(ui, total, font, palette.secondary);
     });
 }
