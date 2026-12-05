@@ -539,14 +539,16 @@ fn permute<T>(entries: &mut [T], order: &[usize]) {
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let expanded_art = has_expanded_art(app);
+    let expanded_art = !app.settings.local_library_mode && has_expanded_art(app);
     let floating_art = app.settings.sidebar_grid && expanded_art;
     // The traffic lights float over the top-left of the sidebar now, so the
     // first nav row has to start below them.
     let top = 12
         + theme::titlebar_inset(ui.ctx()) as i8
         + super::linux_left_controls_inset(ui.ctx()) as i8;
-    let beside = if app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel {
+    let beside = if !app.settings.local_library_mode
+        && (app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel)
+    {
         theme::SIDE_PANEL_MIN_WIDTH
     } else {
         0.0
@@ -885,37 +887,59 @@ fn local_folder_filter(app: &mut App, ui: &mut egui::Ui) -> Option<String> {
             }
         }
     } else {
-        for (name, members) in &app.settings.local_library_folders {
-            let response = super::local_library::folder_row(
-                ui,
-                &app.palette,
-                format!(
-                    "{name}\n{}",
-                    super::local_library::playlist_count(members.len())
-                ),
-                false,
-            );
-            if response.clicked() {
-                selected = Some(name.clone());
-            }
-            if let Some(entry) = response.dnd_release_payload::<DragEntry>()
-                && entry.uri.starts_with("spotify:playlist:")
-            {
-                app.actions.push(Action::SetLibraryFolderMember {
-                    name: name.clone(),
-                    uri: entry.uri.clone(),
-                    include: true,
-                });
-            }
-            response.context_menu(|ui| {
-                if ui
-                    .button(gettext(app.locale, "Delete Library folder"))
-                    .clicked()
-                {
-                    app.actions.push(Action::DeleteLibraryFolder(name.clone()));
-                    ui.close();
+        let mut folders: Vec<_> = app
+            .settings
+            .local_library_folders
+            .iter()
+            .map(|(name, members)| (name.clone(), members.len(), format!("online-folder:{name}")))
+            .collect();
+        folders.sort_by_key(|(_, _, key)| !app.settings.library_card_pins.contains(key));
+        let size = super::local_library::grid_size(app, ui);
+        let rows = |ui: &mut egui::Ui| {
+            for (name, count, key) in folders {
+                let response = super::local_library::library_card(
+                    ui,
+                    &app.palette,
+                    super::local_library::LibraryCard {
+                        title: &name,
+                        subtitle: &app.locale.playlist_count(count as u32),
+                        icon: Icon::Folder,
+                        selected: false,
+                        pinned: app.settings.library_card_pins.contains(&key),
+                    },
+                    size,
+                );
+                if response.clicked() {
+                    selected = Some(name.clone());
                 }
-            });
+                if let Some(entry) = response.dnd_release_payload::<DragEntry>()
+                    && entry.uri.starts_with("spotify:playlist:")
+                {
+                    app.actions.push(Action::SetLibraryFolderMember {
+                        name: name.clone(),
+                        uri: entry.uri.clone(),
+                        include: true,
+                    });
+                }
+                egui::Popup::context_menu(&response)
+                    .frame(super::widgets::menu_frame(&app.palette))
+                    .show(|ui| {
+                        ui.set_min_width(170.0);
+                        super::local_library::pin_menu(app, ui, &key);
+                        if ui
+                            .button(gettext(app.locale, "Delete Library folder"))
+                            .clicked()
+                        {
+                            app.actions.push(Action::DeleteLibraryFolder(name.clone()));
+                            ui.close();
+                        }
+                    });
+            }
+        };
+        if size.is_some() {
+            ui.horizontal_wrapped(rows);
+        } else {
+            rows(ui);
         }
     }
     ui.data_mut(|data| {
@@ -1246,10 +1270,29 @@ fn nav_row(
 /// Playlist ownership and text filters are applied before ordering and pin placement.
 fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let palette = app.palette;
-    let page = app.page().clone();
+    let local = app.settings.local_library_mode;
+    let page = if local {
+        match app.local_page() {
+            crate::model::LocalPage::Files => Page::Home,
+            crate::model::LocalPage::Search => Page::Search,
+            crate::model::LocalPage::Notes => Page::Notes,
+            _ => Page::PrivateMusic,
+        }
+    } else {
+        app.page().clone()
+    };
     let locale = app.locale;
     ui.add_space(4.0);
-    super::sidebar_media_title(app, ui);
+    if local {
+        theme::text(
+            ui,
+            gettext(locale, "Music"),
+            theme::bold(24.0),
+            palette.text,
+        );
+    } else {
+        super::sidebar_media_title(app, ui);
+    }
     if nav_row(
         ui,
         &palette,
@@ -1292,6 +1335,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     );
     ui.add_space(10.0);
 
+    if local {
+        super::local_library::sidebar(app, ui);
+        return;
+    }
     let filter_id = egui::Id::new("sidebar-filter");
     let mut filter = ui
         .data(|data| data.get_temp::<Filter>(filter_id))
@@ -1614,6 +1661,27 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         .iter()
         .take_while(|entry| pins.iter().any(|key| key == entry.ordering_key()))
         .count();
+    if filter == Filter::Playlists {
+        let mut next = pinned_rows;
+        let mut index = next;
+        while index < entries.len() {
+            if !folder_is_pinned(app, &entries[index]) {
+                index += 1;
+                continue;
+            }
+            let depth = entries[index].depth;
+            let end = entries[index + 1..]
+                .iter()
+                .position(|entry| entry.depth <= depth)
+                .map_or(entries.len(), |offset| index + 1 + offset);
+            for entry in &mut entries[index..end] {
+                entry.depth -= depth;
+            }
+            entries[next..end].rotate_right(end - index);
+            next += end - index;
+            index = end;
+        }
+    }
     let playing_context = app.playing_context_uri();
     let context_playing = app.believed_playing();
     let current_page = app.page().clone();
@@ -1708,7 +1776,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 // as the account's collection context.
                 let current = entry_is_playing_context(entry, playing_context.as_deref());
                 let playing = context_playing && current;
-                let pinned = pins.iter().any(|key| key == entry.ordering_key());
+                let pinned = pins.iter().any(|key| key == entry.ordering_key())
+                    || folder_is_pinned(app, entry);
                 let (_, rect) = ui.allocate_space(vec2(ui.available_width(), row_height));
                 let id = ui.id().with((
                     "library-row",
@@ -1990,6 +2059,10 @@ fn grid_layout(width: f32) -> GridLayout {
     }
 }
 
+pub(super) fn grid_columns(width: f32) -> usize {
+    grid_layout(width).columns
+}
+
 fn paint_grid_text(
     ui: &egui::Ui,
     rect: Rect,
@@ -2076,7 +2149,8 @@ fn library_grid(
                     let active = entry.folder.is_none() && entry.page == current_page;
                     let playing_here = entry_is_playing_context(entry, playing_context.as_deref());
                     let playing = context_playing && playing_here;
-                    let pinned = pins.iter().any(|key| key == entry.ordering_key());
+                    let pinned = pins.iter().any(|key| key == entry.ordering_key())
+                        || folder_is_pinned(app, entry);
                     let droppable = entry.liked || entry.editable;
                     let (rect, response) = ui.allocate_exact_size(
                         vec2(layout.card_width, layout.card_height),
@@ -2244,8 +2318,36 @@ fn library_grid(
     }
 }
 
+fn folder_is_pinned(app: &App, entry: &Entry) -> bool {
+    entry.folder.as_ref().is_some_and(|(id, _, _)| {
+        app.settings
+            .library_card_pins
+            .contains(&format!("spotify-folder:{id}"))
+    })
+}
+
 fn entry_menu(app: &mut App, response: &egui::Response, entry: &Entry, custom_order: bool) {
-    if !entry.uri.is_empty() {
+    if let Some((id, collapsed, _)) = &entry.folder {
+        let palette = app.palette;
+        egui::Popup::context_menu(response)
+            .frame(super::widgets::menu_frame(&palette))
+            .show(|ui| {
+                ui.set_min_width(170.0);
+                super::local_library::pin_menu(app, ui, &format!("spotify-folder:{id}"));
+                if super::widgets::menu_item(
+                    ui,
+                    &palette,
+                    Some(Icon::Folder),
+                    if *collapsed {
+                        "Expand folder"
+                    } else {
+                        "Collapse folder"
+                    },
+                ) {
+                    app.actions.push(Action::ToggleLibraryFolder(id.clone()));
+                }
+            });
+    } else if !entry.uri.is_empty() {
         let owned_playlist = entry
             .owned
             .then_some(entry.playlist_index)

@@ -541,15 +541,17 @@ Gear Lever work as well, from the update information inside it.
 
 ## Local library
 
-Choose **Local** to use the library on this computer. Meowify stops Spotify
-playback and pauses Spotify requests in this mode. **Online** returns to your
-Spotify library.
+Choose **Local** to use the desktop sidebar, search, and player bar with
+media on this computer. Meowify stops Spotify playback and pauses Spotify
+requests in this mode. **Online** returns to your Spotify library.
 
 Use **Add files** to import MP3, FLAC, MP4, or WebM files. **Add from link**
 accepts direct HTTPS links to those file types. Local videos open in your
 system player. Create playlists and folders in the Local sidebar, then drag
 a playlist onto a folder or use its right-click menu. In the Online library,
-Meowify folders also show playlist counts and accept dragged playlists.
+Meowify folders also show playlist counts and accept dragged playlists. In
+either library, use grid view for folder cards or right-click a Meowify
+folder to pin it above other folders.
 
 **Settings → Appearance → Glass backdrops** makes panels and menus
 translucent. On supported Windows versions the main window also uses

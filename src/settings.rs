@@ -304,9 +304,11 @@ pub struct Settings {
     pub playlist_song_folders: std::collections::BTreeMap<String, SongFolders>,
     pub local_library_folders: SongFolders,
     pub local_library_mode: bool,
+    pub local_library_volume: u16,
     pub glass_backdrop: bool,
     pub local_playlists: std::collections::BTreeMap<String, Vec<std::path::PathBuf>>,
     pub local_playlist_folders: SongFolders,
+    pub library_card_pins: std::collections::BTreeSet<String>,
     /// Tracks excluded from this app's Smart Shuffle suggestions.
     pub smart_shuffle_excluded: std::collections::BTreeSet<String>,
     /// Run the optional, separately downloaded Spotify Soloist player.
@@ -555,9 +557,11 @@ impl Default for Settings {
             playlist_song_folders: Default::default(),
             local_library_folders: Default::default(),
             local_library_mode: false,
+            local_library_volume: u16::MAX,
             glass_backdrop: false,
             local_playlists: Default::default(),
             local_playlist_folders: Default::default(),
+            library_card_pins: Default::default(),
             now_playing_widgets: NowPlayingWidget::ALL[..4]
                 .iter()
                 .zip([80, 70, 60, 50])

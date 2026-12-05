@@ -227,15 +227,19 @@ fn open(path: &Path) -> Result<rodio::Decoder<BufReader<File>>, String> {
     rodio::Decoder::try_from(file).map_err(|error| error.to_string())
 }
 
-struct LocalVolume(f64);
+struct LocalVolume(Arc<std::sync::atomic::AtomicU16>);
 
 impl VolumeGetter for LocalVolume {
     fn attenuation_factor(&self) -> f64 {
-        self.0
+        f64::from(self.0.load(Ordering::Relaxed)) / f64::from(u16::MAX)
     }
 }
 
-pub(crate) fn play(path: &Path, cancelled: &AtomicBool, volume: u16) -> Result<(), String> {
+pub(crate) fn play(
+    path: &Path,
+    cancelled: &AtomicBool,
+    volume: Arc<std::sync::atomic::AtomicU16>,
+) -> Result<(), String> {
     // A replacement waits for the old sink to fade out before opening an output.
     static OUTPUT: Mutex<()> = Mutex::new(());
     let _output = OUTPUT
@@ -249,7 +253,7 @@ pub(crate) fn play(path: &Path, cancelled: &AtomicBool, volume: u16) -> Result<(
     let mut sink = RodioSink::new(
         None,
         Arc::new(|_| {}),
-        Box::new(LocalVolume(f64::from(volume) / f64::from(u16::MAX))),
+        Box::new(LocalVolume(volume)),
         100,
         control,
     );

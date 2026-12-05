@@ -105,6 +105,17 @@ fn episode_retained_bytes(episode: &Episode) -> usize {
         + image_retained_bytes(&episode.images)
 }
 
+/// A page in the on-device library, independent of Spotify navigation.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LocalPage {
+    Files,
+    Search,
+    Folder(String),
+    Playlist(String),
+    Notes,
+    Settings,
+}
+
 /// Every screen the central panel can show.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -1481,6 +1492,8 @@ pub enum Action {
     ToggleSidebar,
     ImportPrivateMusic,
     SetLocalLibraryMode(bool),
+    OpenLocalPage(LocalPage),
+    ToggleLibraryCardPin(String),
     SetGlassBackdrop(bool),
     ImportPrivateLink(String),
     CreatePrivatePlaylist {
@@ -1488,6 +1501,7 @@ pub enum Action {
         folder: Option<String>,
     },
     CreatePrivateFolder(String),
+    DeletePrivateFolder(String),
     MovePrivatePlaylist {
         playlist: String,
         folder: Option<String>,

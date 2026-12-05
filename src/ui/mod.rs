@@ -38,51 +38,32 @@ use egui::{Align2, Color32, Context, CornerRadius, Frame, Id, Margin, Rect, Stro
 use crate::api::models::pick_image;
 use crate::app::App;
 use crate::backend::AuthStatus;
-use crate::model::{Action, Loadable, Page, ToastKind};
+use crate::model::{Action, Loadable, LocalPage, Page, ToastKind};
 use crate::theme::{self, Icon};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let ctx = &ctx;
-    if app.settings.local_library_mode {
-        player_bar::end_tint_session(ctx);
-        local_library::show(app, ui);
-        toasts(app, ctx, 20.0);
-        caption_buttons(ui, &app.palette, app.locale);
-        fastframe_titlebar::resize(ui);
-        return;
-    }
-    keys::handle(app, ctx);
-    for path in winamp::dropped_skins(ctx) {
-        app.actions.push(Action::InstallSkin(path));
+    let local = app.settings.local_library_mode;
+    if local {
+        local_library::keys(app, ctx);
+    } else {
+        keys::handle(app, ctx);
+        for path in winamp::dropped_skins(ctx) {
+            app.actions.push(Action::InstallSkin(path));
+        }
     }
     let signed_in = app.is_connected() && app.user.is_some();
     let connecting = matches!(app.auth, AuthStatus::Connecting | AuthStatus::Starting)
         || (app.is_connected() && app.user.is_none());
-    if !signed_in {
+    if !local && !signed_in {
         player_bar::end_tint_session(ctx);
-        let private = app.page() == &Page::PrivateMusic;
-        if private {
-            if theme::soft_button(
-                ui,
-                &app.palette,
-                None,
-                &crate::i18n::gettext(app.locale, "Spotify sign in"),
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::Open(Page::Home));
-            }
-            egui::ScrollArea::vertical().show(ui, |ui| private_music(app, ui));
-        } else {
-            login::show(app, ui, connecting);
-            egui::Area::new(Id::new("signed-out-private-music"))
-                .anchor(egui::Align2::LEFT_BOTTOM, vec2(16.0, -14.0))
-                .show(ctx, |ui| {
-                    local_library::switcher(app, ui);
-                });
-        }
+        login::show(app, ui, connecting);
+        egui::Area::new(Id::new("signed-out-private-music"))
+            .anchor(egui::Align2::LEFT_BOTTOM, vec2(16.0, -14.0))
+            .show(ctx, |ui| {
+                local_library::switcher(app, ui);
+            });
         update::show(app, ctx);
         toasts(app, ctx, 20.0);
         caption_buttons(ui, &app.palette, app.locale);
@@ -90,7 +71,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let soloist_view = app.soloist_view();
-    if soloist_view != crate::app::SoloistView::App {
+    if !local && soloist_view != crate::app::SoloistView::App {
         player_bar::end_tint_session(ctx);
         if soloist_view == crate::app::SoloistView::Loading {
             login::show(app, ui, true);
@@ -103,7 +84,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     #[cfg(feature = "milkdrop")]
-    if app.focus_until.is_none() && app.immersive() {
+    if !local && app.focus_until.is_none() && app.immersive() {
         if lyrics::immersive(app, ui) {
             player_bar::show(app, ui);
         }
@@ -131,7 +112,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         lyrics::fullscreen_background(app, ui);
     }
     player_bar::show(app, ui);
-    if let Some(deadline) = app.focus_until {
+    if local {
+        sidebar::show(app, ui);
+        if !app.settings.sidebar_visible {
+            local_library::switcher(app, ui);
+        }
+        central(app, ui);
+    } else if let Some(deadline) = app.focus_until {
         queue::side_panel(app, ui);
         now_playing::focus(app, ui, deadline);
     } else if app.lyrics_fullscreen.is_some() {
@@ -148,9 +135,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         central(app, ui);
     }
     keep_room_for_panels(app, ctx);
-    devices::popup(app, ctx);
+    if !local {
+        devices::popup(app, ctx);
+    }
     dialogs::show(app, ctx);
-    update::show(app, ctx);
+    if !local {
+        update::show(app, ctx);
+    }
     widgets::drag_ghost(ctx, &app.palette, app.locale);
     toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
     caption_buttons(ui, &app.palette, app.locale);
@@ -396,12 +387,21 @@ fn page_tint(app: &mut App) -> Option<Color32> {
 
 fn central(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let tint = page_tint(app);
+    let local = app.settings.local_library_mode;
+    let tint = (!local).then(|| page_tint(app)).flatten();
     egui::CentralPanel::default()
         .frame(Frame::new().fill(palette.window))
         .show(ui, |ui| {
             let rect = ui.max_rect();
-            let page = app.page().clone();
+            let page = if local {
+                match app.local_page() {
+                    LocalPage::Settings => Page::Settings,
+                    LocalPage::Notes => Page::Notes,
+                    _ => Page::PrivateMusic,
+                }
+            } else {
+                app.page().clone()
+            };
             let overview = matches!(
                 page,
                 Page::Home | Page::Search | Page::Settings | Page::Queue
@@ -429,7 +429,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             topbar::show(app, ui);
             // One banner at a time: a song that will not play matters more
             // than a slow app, which waits its turn.
-            if app.dialog.is_none() && page != Page::Settings {
+            if !local && app.dialog.is_none() && page != Page::Settings {
                 if app.soloist_waiting() {
                     soloist::banner(app, ui);
                 } else if app.audio_key_banner {
@@ -438,7 +438,11 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                     slow_banner(app, ui);
                 }
             }
-            let page_key = page.encode();
+            let page_key = if local {
+                format!("local:{:?}", app.local_page())
+            } else {
+                page.encode()
+            };
             let settings_tab = (page == Page::Settings).then(|| settings::sidebar(app, ui));
             let opacity = crate::motion::change_opacity(
                 ui.ctx(),
@@ -477,7 +481,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                             Page::NewReleases => new_releases::page(app, ui),
                             Page::Search => search::show(app, ui),
                             Page::SpotifyVideos => spotify_videos(app, ui),
-                            Page::PrivateMusic => private_music(app, ui),
+                            Page::PrivateMusic => local_library::show(app, ui),
                             Page::LikedSongs => collection::liked(app, ui),
                             Page::Albums | Page::Artists | Page::Podcasts | Page::Episodes => {
                                 library::show(app, ui, page)
@@ -502,68 +506,6 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 .data_mut(|data| data.insert_temp(scrolled_id, scroll.state.offset.y));
             header_shadow(ui, scroll.inner_rect, scroll.state.offset.y, palette.dark);
         });
-}
-
-fn private_music(app: &mut App, ui: &mut egui::Ui) {
-    use crate::i18n::gettext;
-    let palette = app.palette;
-    let locale = app.locale;
-    ui.add_space(8.0);
-    theme::text(
-        ui,
-        gettext(locale, "On this device"),
-        theme::bold(28.0),
-        palette.text,
-    );
-    theme::subtle(
-        ui,
-        &palette,
-        &gettext(
-            locale,
-            "MP3 and FLAC files are copied to Spotifast and play offline.",
-        ),
-    );
-    ui.add_space(12.0);
-    ui.add_enabled_ui(!app.private_importing, |ui| {
-        if theme::soft_button(
-            ui,
-            &palette,
-            Some(Icon::Plus),
-            &gettext(locale, "Add audio files"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::ImportPrivateMusic);
-        }
-    });
-    if app.private_importing {
-        widgets::loading_row(ui, &palette, locale);
-    }
-    if app.private_music.is_empty() && !app.private_importing {
-        theme::subtle(ui, &palette, &gettext(locale, "No audio files yet."));
-    }
-    for path in &app.private_music {
-        let label = path.file_stem().unwrap_or_default().to_string_lossy();
-        let playing = app
-            .private_playing
-            .as_ref()
-            .is_some_and(|(active, _)| active == path);
-        let icon = if playing {
-            Icon::Square
-        } else {
-            Icon::PlayFilled
-        };
-        ui.push_id(path, |ui| {
-            if theme::soft_button(ui, &palette, Some(icon), &label, playing).clicked() {
-                app.actions.push(if playing {
-                    Action::StopPrivateMusic
-                } else {
-                    Action::PlayPrivateMusic(path.clone())
-                });
-            }
-        });
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

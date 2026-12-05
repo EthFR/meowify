@@ -849,7 +849,7 @@ pub enum Command {
     PlayPrivateMusic {
         path: std::path::PathBuf,
         cancelled: Arc<std::sync::atomic::AtomicBool>,
-        volume: u16,
+        volume: Arc<std::sync::atomic::AtomicU16>,
     },
     /// Start (or restart) the Web API sign-in in the browser.
     SignIn {

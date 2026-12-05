@@ -743,6 +743,12 @@ pub struct App {
     pub(crate) now_playing_compact: bool,
     pub(crate) private_music: Vec<std::path::PathBuf>,
     private_queue: std::collections::VecDeque<std::path::PathBuf>,
+    private_last: Option<std::path::PathBuf>,
+    private_volume: Arc<std::sync::atomic::AtomicU16>,
+    local_history: Vec<LocalPage>,
+    local_history_index: usize,
+    pub(crate) local_search: String,
+    pub(crate) local_search_focus: bool,
     restore_online_session: bool,
     pending_playlist_folder: Option<String>,
     pub(crate) private_importing: bool,
@@ -1539,6 +1545,12 @@ impl App {
             now_playing_compact: false,
             private_music: Vec::new(),
             private_queue: Default::default(),
+            private_last: None,
+            private_volume: Arc::new(std::sync::atomic::AtomicU16::new(0)),
+            local_history: vec![LocalPage::Files],
+            local_history_index: 0,
+            local_search: String::new(),
+            local_search_focus: false,
             restore_online_session: options.restore_sign_in,
             pending_playlist_folder: None,
             private_importing: false,
@@ -1696,6 +1708,10 @@ impl App {
             pixels_per_point: 1.0,
         };
         app.local.volume = app.settings.volume;
+        app.private_volume.store(
+            app.settings.local_library_volume,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         if app.settings.local_library_mode || app.page() == &Page::PrivateMusic {
             app.backend.send(Command::ListPrivateMusic);
         }
@@ -10755,15 +10771,22 @@ impl App {
     // ---- navigation ------------------------------------------------------------
 
     pub fn open(&mut self, page: Page) {
+        if let Page::Note(id) = page {
+            self.show_note(id, false);
+            return;
+        }
         if page == Page::PrivateMusic && !self.settings.local_library_mode {
             self.actions.push(Action::SetLocalLibraryMode(true));
             return;
         }
         if self.settings.local_library_mode {
-            return;
-        }
-        if let Page::Note(id) = page {
-            self.show_note(id, false);
+            match page {
+                Page::Home | Page::PrivateMusic => self.open_local(LocalPage::Files),
+                Page::Search => self.open_local(LocalPage::Search),
+                Page::Notes => self.open_local(LocalPage::Notes),
+                Page::Settings => self.open_local(LocalPage::Settings),
+                _ => {}
+            }
             return;
         }
         self.pending_link = None;
@@ -10810,6 +10833,7 @@ impl App {
             self.backend.send(Command::OpenPrivateVideo(path));
             return;
         }
+        self.private_last = Some(path.clone());
         if self.believed_playing() && !self.settings.local_library_mode {
             self.toggle_play();
         }
@@ -10818,7 +10842,7 @@ impl App {
         self.backend.send(Command::PlayPrivateMusic {
             path,
             cancelled,
-            volume: self.settings.volume,
+            volume: Arc::clone(&self.private_volume),
         });
     }
 
@@ -10998,11 +11022,50 @@ impl App {
     }
 
     pub fn can_go_back(&self) -> bool {
-        self.history_index > 0
+        if self.settings.local_library_mode {
+            self.local_history_index > 0
+        } else {
+            self.history_index > 0
+        }
     }
 
     pub fn can_go_forward(&self) -> bool {
-        self.history_index + 1 < self.history.len()
+        if self.settings.local_library_mode {
+            self.local_history_index + 1 < self.local_history.len()
+        } else {
+            self.history_index + 1 < self.history.len()
+        }
+    }
+
+    pub(crate) fn local_page(&self) -> &LocalPage {
+        &self.local_history[self.local_history_index]
+    }
+
+    fn open_local(&mut self, page: LocalPage) {
+        if self.local_page() == &page {
+            return;
+        }
+        self.local_history.truncate(self.local_history_index + 1);
+        self.local_history.push(page);
+        if self.local_history.len() > 60 {
+            self.local_history.remove(0);
+        }
+        self.local_history_index = self.local_history.len() - 1;
+    }
+
+    pub(crate) fn private_player_path(&self) -> Option<&std::path::Path> {
+        self.private_last.as_deref()
+    }
+
+    pub(crate) fn private_has_next(&self) -> bool {
+        !self.private_queue.is_empty()
+    }
+
+    pub(crate) fn private_volume_percent(&self) -> u8 {
+        volume_to_percent(
+            self.private_volume
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
     }
 
     fn touch_page(&mut self, page: &Page) {
@@ -12051,6 +12114,16 @@ impl App {
 
     fn set_volume(&mut self, percent: u8, settle: bool) {
         let percent = percent.min(100);
+        if self.settings.local_library_mode {
+            let volume = percent_to_volume(percent);
+            self.private_volume
+                .store(volume, std::sync::atomic::Ordering::Relaxed);
+            if settle && self.settings.local_library_volume != volume {
+                self.settings.local_library_volume = volume;
+                self.mark_settings_dirty();
+            }
+            return;
+        }
         // On a Mac, Soloist's player is the audible level until capture takes
         // over and the fader after it. Both keep the level chosen last, so the
         // handover in either direction plays what the slider shows.
@@ -13541,6 +13614,17 @@ impl App {
         }
         match action {
             Action::Open(page) => self.open(page),
+            Action::OpenLocalPage(page) => {
+                if self.settings.local_library_mode {
+                    self.open_local(page);
+                }
+            }
+            Action::ToggleLibraryCardPin(key) => {
+                if !self.settings.library_card_pins.remove(&key) {
+                    self.settings.library_card_pins.insert(key);
+                }
+                self.mark_settings_dirty();
+            }
             Action::OpenSongDetails(track) => {
                 if let Some(id) = track
                     .uri
@@ -13573,6 +13657,12 @@ impl App {
                 self.actions.push(Action::ShowWindow);
             }
             Action::Back => {
+                if self.settings.local_library_mode {
+                    if self.can_go_back() {
+                        self.local_history_index -= 1;
+                    }
+                    return;
+                }
                 if self.can_go_back() {
                     self.pending_link = None;
                     self.linked_song = None;
@@ -13586,6 +13676,12 @@ impl App {
                 }
             }
             Action::Forward => {
+                if self.settings.local_library_mode {
+                    if self.can_go_forward() {
+                        self.local_history_index += 1;
+                    }
+                    return;
+                }
                 if self.can_go_forward() {
                     self.pending_link = None;
                     self.linked_song = None;
@@ -13728,8 +13824,21 @@ impl App {
                 // which every shuffled play goes through.
                 self.play_request(PlayRequest::context(uri), true);
             }
-            Action::TogglePlay if self.private_playing.is_some() => self.stop_private_music(),
+            Action::TogglePlay if self.private_playing.is_some() => {
+                self.private_queue.clear();
+                self.stop_private_music();
+            }
+            Action::TogglePlay if self.settings.local_library_mode => {
+                if let Some(path) = self.private_last.clone() {
+                    self.play_private_file(path);
+                }
+            }
             Action::TogglePlay => self.toggle_play(),
+            Action::Next if self.settings.local_library_mode => {
+                if let Some(next) = self.private_queue.pop_front() {
+                    self.play_private_file(next);
+                }
+            }
             Action::Next if self.resume_only() => {
                 self.step_resume(true);
             }
@@ -13784,7 +13893,12 @@ impl App {
             }
             Action::PreviewVolume(percent) => self.set_volume(percent, false),
             Action::VolumeBy(delta) => {
-                if let Some(now) = self.now_playing() {
+                if self.settings.local_library_mode {
+                    let next = (i16::from(self.private_volume_percent()) + i16::from(delta))
+                        .clamp(0, 100) as u8;
+                    self.volume_before_mute = None;
+                    self.set_volume(next, true);
+                } else if let Some(now) = self.now_playing() {
                     let next =
                         (i16::from(now.volume_percent) + i16::from(delta)).clamp(0, 100) as u8;
                     self.volume_before_mute = None;
@@ -13802,7 +13916,13 @@ impl App {
                 let current = self
                     .now_playing()
                     .map(|now| now.volume_percent)
-                    .unwrap_or_else(|| volume_to_percent(self.local.volume));
+                    .unwrap_or_else(|| {
+                        if self.settings.local_library_mode {
+                            self.private_volume_percent()
+                        } else {
+                            volume_to_percent(self.local.volume)
+                        }
+                    });
                 if current == 0 {
                     let restore = self.volume_before_mute.take().unwrap_or(50).max(5);
                     self.set_volume(restore, true);
@@ -14315,6 +14435,9 @@ impl App {
             }
             Action::DeleteLibraryFolder(name) => {
                 if self.settings.local_library_folders.remove(&name).is_some() {
+                    self.settings
+                        .library_card_pins
+                        .remove(&format!("online-folder:{name}"));
                     self.mark_settings_dirty();
                 }
             }
@@ -14493,6 +14616,11 @@ impl App {
             Action::SetSearchFilter(filter) => self.search.filter = filter,
             Action::SetTopPeriod(period) => self.set_top_period(period),
             Action::FocusSearch => {
+                if self.settings.local_library_mode {
+                    self.local_search_focus = true;
+                    self.open_local(LocalPage::Search);
+                    return;
+                }
                 self.search.focus_requested = true;
                 if !matches!(self.page(), Page::Search) {
                     self.open(Page::Search);
@@ -14732,6 +14860,15 @@ impl App {
                     self.settings
                         .local_playlist_folders
                         .insert(name.to_owned(), Default::default());
+                    self.mark_settings_dirty();
+                }
+            }
+            Action::DeletePrivateFolder(name) => {
+                if self.settings.local_playlist_folders.remove(&name).is_some() {
+                    self.settings
+                        .library_card_pins
+                        .remove(&format!("local-folder:{name}"));
+                    self.open_local(LocalPage::Files);
                     self.mark_settings_dirty();
                 }
             }

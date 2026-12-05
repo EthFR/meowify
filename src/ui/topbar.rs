@@ -197,6 +197,7 @@ fn nav_button(
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
+    let local = app.settings.local_library_mode;
     let width = ui.available_width();
     let mut window_controls = super::window_controls_reservation(
         ui.ctx(),
@@ -321,7 +322,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
             // Ask once, so the bar reserves room for exactly the spinner it
             // then draws.
-            let activity = app.background_activity();
+            let activity = if local {
+                None
+            } else {
+                app.background_activity()
+            };
             let busy = activity.is_some();
             let badges = |labels: bool| {
                 badge_width(device_galley.as_ref(), DEVICE_BADGE_PADDING, labels)
@@ -363,16 +368,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(window_controls.topbar_width);
                 ui.add_space(super::widgets::PAGE_PADDING);
                 // Account.
-                let (name, avatar) = app
-                    .user
-                    .as_ref()
-                    .map(|user| {
-                        (
-                            user.name().to_string(),
-                            pick_image(&user.images, app.art_px(28.0)).map(str::to_string),
-                        )
-                    })
-                    .unwrap_or_default();
+                let (name, avatar) = if local {
+                    (gettext(locale, "On this device").into_owned(), None)
+                } else {
+                    app.user
+                        .as_ref()
+                        .map(|user| {
+                            (
+                                user.name().to_string(),
+                                pick_image(&user.images, app.art_px(28.0)).map(str::to_string),
+                            )
+                        })
+                        .unwrap_or_default()
+                };
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::splat(AVATAR_SIZE), Sense::click());
                 let account_label = if name.is_empty() {
@@ -440,8 +448,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 theme::text(ui, &name, theme::semibold(14.0), palette.text);
-                                if let Some(product) =
-                                    app.user.as_ref().and_then(|user| user.product.clone())
+                                if !local
+                                    && let Some(product) =
+                                        app.user.as_ref().and_then(|user| user.product.clone())
                                 {
                                     theme::text(
                                         ui,
@@ -453,6 +462,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             });
                         });
                         super::widgets::menu_separator(ui, &palette);
+                        if local
+                            && super::widgets::menu_item(
+                                ui,
+                                &palette,
+                                Some(Icon::Globe),
+                                "Switch to Online",
+                            )
+                        {
+                            app.actions.push(Action::SetLocalLibraryMode(false));
+                        }
                         if super::widgets::menu_item(
                             ui,
                             &palette,
@@ -471,16 +490,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 .push(Action::ShowDialog(crate::model::Dialog::Shortcuts));
                         }
                         super::widgets::menu_separator(ui, &palette);
-                        if super::widgets::menu_item(
-                            ui,
-                            &palette,
-                            Some(Icon::LogOut),
-                            &gettext(locale, "Sign out"),
-                        ) {
+                        if !local
+                            && super::widgets::menu_item(
+                                ui,
+                                &palette,
+                                Some(Icon::LogOut),
+                                &gettext(locale, "Sign out"),
+                            )
+                        {
                             app.actions.push(Action::SignOut);
                         }
                     });
-                if !app.network_reachable {
+                if !local && !app.network_reachable {
                     ui.add_space(4.0);
                     let (rect, response) =
                         ui.allocate_exact_size(Vec2::splat(ICON_BUTTON_SIZE), Sense::hover());
@@ -523,7 +544,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::Open(Page::Settings));
                 }
-                if app.visualizers_available()
+                if !local
+                    && app.visualizers_available()
                     && theme::icon_button(
                         ui,
                         Icon::AudioLines,
@@ -543,18 +565,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::ToggleWinampMilkdrop);
                 }
-                if theme::icon_button(
-                    ui,
-                    Icon::Shrink,
-                    ICON_BUTTON_ICON,
-                    palette.secondary,
-                    palette.text,
-                    super::keys::platform_shortcut(
-                        &gettext(locale, "Mini player (Ctrl+M)"),
-                        &gettext(locale, "Mini player (Cmd+Shift+M)"),
-                    ),
-                )
-                .clicked()
+                if !local
+                    && theme::icon_button(
+                        ui,
+                        Icon::Shrink,
+                        ICON_BUTTON_ICON,
+                        palette.secondary,
+                        palette.text,
+                        super::keys::platform_shortcut(
+                            &gettext(locale, "Mini player (Ctrl+M)"),
+                            &gettext(locale, "Mini player (Cmd+Shift+M)"),
+                        ),
+                    )
+                    .clicked()
                 {
                     app.actions.push(Action::ToggleWinampWindow);
                 }
@@ -621,6 +644,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let controls_left = badge_left.min(controls_ui.min_rect().left());
             let room = (controls_left - remaining.left() - ITEM_SPACING).max(0.0);
             let search_width = fit.search.min(room);
+            if local {
+                let id = egui::Id::new("local-global-search");
+                if std::mem::take(&mut app.local_search_focus) {
+                    ui.memory_mut(|memory| memory.request_focus(id));
+                }
+                let response = super::widgets::search_field(
+                    ui,
+                    &palette,
+                    locale,
+                    id,
+                    &mut app.local_search,
+                    &gettext(locale, "What do you want to play?"),
+                    search_width,
+                );
+                if (response.gained_focus() || response.changed())
+                    && app.local_page() != &crate::model::LocalPage::Search
+                {
+                    app.actions
+                        .push(Action::OpenLocalPage(crate::model::LocalPage::Search));
+                }
+                if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    response.surrender_focus();
+                }
+                return;
+            }
             let id = egui::Id::new("global-search");
             let before = app.search.query.clone();
             if app.search.focus_requested {

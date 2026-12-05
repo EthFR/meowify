@@ -45,7 +45,12 @@ pub(crate) fn end_tint_session(ctx: &egui::Context) {
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let mut fill = eased_fill(ui.ctx(), palette.panel, app.now_playing_tint());
+    let tint = if app.settings.local_library_mode {
+        None
+    } else {
+        app.now_playing_tint()
+    };
+    let mut fill = eased_fill(ui.ctx(), palette.panel, tint);
     if app.lyrics_fullscreen.is_some() || app.focus_until.is_some() {
         fill = fill.gamma_multiply(if palette.dark { 0.30 } else { 0.82 });
     }
@@ -63,13 +68,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let now = app.now_playing();
             // The whole bar, margins included, behind everything else.
             let behind = rect.expand2(vec2(16.0, 0.0));
-            if visualizer(app, ui, behind, now.as_ref()) {
+            if !app.settings.local_library_mode && visualizer(app, ui, behind, now.as_ref()) {
                 theme::visualiser_frame(ui.ctx(), app.visualiser_fps());
             }
             // Its empty space is the visualizer's control, as Winamp's
             // visualizer was: a click moves to the next mode. The controls
             // drawn after it take their own clicks.
-            if app.settings.player_bar_vis_click && app.visualizers_available() {
+            if !app.settings.local_library_mode
+                && app.settings.player_bar_vis_click
+                && app.visualizers_available()
+            {
                 let empty = ui.interact(
                     behind,
                     ui.id().with("player-bar-visualizer"),
@@ -424,7 +432,10 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     let palette = app.palette;
     let cy = region.center().y;
     let cover_rect = Rect::from_min_size(pos2(region.left() + 4.0, cy - 28.0), Vec2::splat(56.0));
-    tray_song_menu(app, ui, cover_rect);
+    let local = app.settings.local_library_mode;
+    if !local {
+        tray_song_menu(app, ui, cover_rect);
+    }
 
     let Some(now) = now else {
         super::widgets::paint_cover(ui, &palette, None, cover_rect, 6.0, Icon::Music, None);
@@ -439,15 +450,28 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                 .layout(Layout::top_down(Align::Min)),
         );
         text_ui.spacing_mut().item_spacing.y = 2.0;
-        theme::text(
-            &mut text_ui,
-            gettext(app.locale, "Nothing playing"),
-            theme::medium(14.0),
-            palette.secondary,
+        let private = local.then(|| app.private_player_path()).flatten();
+        let title = private
+            .and_then(std::path::Path::file_stem)
+            .map(|name| name.to_string_lossy())
+            .unwrap_or_else(|| gettext(app.locale, "Nothing playing"));
+        text_ui.add(
+            egui::Label::new(egui::RichText::new(title).font(theme::medium(14.0)).color(
+                if private.is_some() {
+                    palette.text
+                } else {
+                    palette.secondary
+                },
+            ))
+            .truncate(),
         );
         theme::text(
             &mut text_ui,
-            gettext(app.locale, "Pick a song, album, or playlist"),
+            if local {
+                gettext(app.locale, "On this device")
+            } else {
+                gettext(app.locale, "Pick a song, album, or playlist")
+            },
             theme::regular(12.0),
             palette.dim,
         );
@@ -775,10 +799,17 @@ pub(super) fn transport_controls(
     palette: &theme::Palette,
     center: egui::Pos2,
 ) {
-    let enabled = now.is_some_and(|now| now.can_control) || app.is_connected();
-    let playing = now.is_some_and(|now| now.playing);
-    let loading = now.is_some_and(|now| now.loading);
-    let shuffle = now.map_or_else(|| app.playing_context_shuffle(), |now| now.shuffle);
+    let local = app.settings.local_library_mode;
+    let enabled = now.is_some_and(|now| now.can_control)
+        || app.is_connected()
+        || (local && app.private_player_path().is_some());
+    let playing = if local {
+        app.private_playing.is_some()
+    } else {
+        now.is_some_and(|now| now.playing)
+    };
+    let loading = !local && now.is_some_and(|now| now.loading);
+    let shuffle = !local && now.map_or_else(|| app.playing_context_shuffle(), |now| now.shuffle);
     let repeat = now.map(|now| now.repeat).unwrap_or_default();
     let dim = if enabled {
         palette.secondary
@@ -801,8 +832,8 @@ pub(super) fn transport_controls(
         )
     };
 
-    let smart = app.smart_shuffle_active();
-    let cycles = app.smart_shuffle_available();
+    let smart = !local && app.smart_shuffle_active();
+    let cycles = !local && app.smart_shuffle_available();
     let shuffle_label = if smart {
         gettext(app.locale, "Smart Shuffle")
     } else {
@@ -819,6 +850,9 @@ pub(super) fn transport_controls(
         dim
     };
     let mut cell = centered(ui, slot(widths[0]));
+    if local {
+        cell.disable();
+    }
     let shuffle_button = theme::icon_button(
         &mut cell,
         if smart { Icon::Sparkles } else { Icon::Shuffle },
@@ -848,6 +882,9 @@ pub(super) fn transport_controls(
     }
 
     let mut cell = centered(ui, slot(widths[1]));
+    if local {
+        cell.disable();
+    }
     if theme::icon_button(
         &mut cell,
         Icon::SkipBackFilled,
@@ -862,7 +899,7 @@ pub(super) fn transport_controls(
     }
 
     let disc = slot(widths[2]);
-    if loading || app.any_play_pending() {
+    if loading || (!local && app.any_play_pending()) {
         let mut cell = centered(ui, disc);
         theme::circle_spinner(
             &mut cell,
@@ -872,7 +909,9 @@ pub(super) fn transport_controls(
             &gettext(app.locale, "Loading…"),
         );
     } else {
-        let icon = if playing {
+        let icon = if playing && local {
+            Icon::Square
+        } else if playing {
             Icon::PauseFilled
         } else {
             Icon::PlayFilled
@@ -883,6 +922,9 @@ pub(super) fn transport_controls(
             palette.text
         };
         let mut cell = centered(ui, disc);
+        if local && !enabled {
+            cell.disable();
+        }
         if theme::circle_button(
             &mut cell,
             icon,
@@ -890,7 +932,9 @@ pub(super) fn transport_controls(
             palette.text,
             hover,
             palette.window,
-            &if playing {
+            &if playing && local {
+                gettext(app.locale, "Stop")
+            } else if playing {
                 gettext(app.locale, "Pause")
             } else {
                 gettext(app.locale, "Play")
@@ -903,6 +947,9 @@ pub(super) fn transport_controls(
     }
 
     let mut cell = centered(ui, slot(widths[3]));
+    if local && !app.private_has_next() {
+        cell.disable();
+    }
     if theme::icon_button(
         &mut cell,
         Icon::SkipForwardFilled,
@@ -930,6 +977,9 @@ pub(super) fn transport_controls(
         ),
     };
     let mut cell = centered(ui, slot(widths[4]));
+    if local {
+        cell.disable();
+    }
     if theme::icon_button(
         &mut cell,
         repeat_icon,
@@ -984,6 +1034,9 @@ fn transport_progress(
             .max_rect(slider_rect)
             .layout(Layout::left_to_right(Align::Center)),
     );
+    if app.settings.local_library_mode {
+        slider_ui.disable();
+    }
     let fraction = if duration > 0 {
         position as f32 / duration as f32
     } else {
@@ -1031,10 +1084,15 @@ fn full_screen_button_fits(room: f32) -> bool {
 
 fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_right: f32) {
     let palette = app.palette;
+    let local = app.settings.local_library_mode;
     ui.spacing_mut().item_spacing.x = 6.0;
-    let volume = now
-        .map(|now| now.volume_percent)
-        .unwrap_or_else(|| crate::app::volume_to_percent(app.local.volume));
+    let volume = now.map(|now| now.volume_percent).unwrap_or_else(|| {
+        if local {
+            app.private_volume_percent()
+        } else {
+            crate::app::volume_to_percent(app.local.volume)
+        }
+    });
     let shown = match app.volume_preview {
         Some(fraction) => (fraction * 100.0).round() as u8,
         None => volume,
@@ -1042,7 +1100,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     // Some remote devices, such as a phone playing over Bluetooth, refuse
     // volume changes from other apps: show their volume but don't offer to
     // change it.
-    let adjustable = !app.soloist_waiting() && now.is_none_or(|now| now.can_set_volume);
+    let adjustable = local || (!app.soloist_waiting() && now.is_none_or(|now| now.can_set_volume));
     // The bar's last control, right of the volume, like Spotify's. It gives
     // way before anything else, once Listening activity has; **F** stays.
     let room = ui.max_rect().right() - transport_right;
@@ -1054,29 +1112,31 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
             VOLUME_SLIDER_WIDTH - EXTRA_CONTROL_WIDTH,
             VOLUME_SLIDER_WIDTH,
         );
-    let more = theme::icon_button(
-        ui,
-        Icon::Ellipsis,
-        18.0,
-        palette.secondary,
-        palette.text,
-        &gettext(app.locale, "Playback options"),
-    );
-    egui::Popup::menu(&more)
-        .align(egui::RectAlign::TOP_END)
-        .frame(super::widgets::menu_frame(&palette))
-        .show(|ui| playback_options(app, ui));
-    if full_screen_button_fits(room + VOLUME_SLIDER_WIDTH - volume_slider_width) {
-        let inside = app.lyrics_fullscreen.is_some();
-        let (icon, tip) = if inside {
-            (Icon::Shrink, gettext(app.locale, "Leave full screen (Esc)"))
-        } else {
-            (Icon::Expand, gettext(app.locale, "Full screen lyrics"))
-        };
-        if theme::icon_button(ui, icon, 18.0, palette.secondary, palette.text, &tip).clicked() {
-            app.actions.push(Action::SetLyricsFullscreen(!inside));
+    ui.add_enabled_ui(!local, |ui| {
+        let more = theme::icon_button(
+            ui,
+            Icon::Ellipsis,
+            18.0,
+            palette.secondary,
+            palette.text,
+            &gettext(app.locale, "Playback options"),
+        );
+        egui::Popup::menu(&more)
+            .align(egui::RectAlign::TOP_END)
+            .frame(super::widgets::menu_frame(&palette))
+            .show(|ui| playback_options(app, ui));
+        if full_screen_button_fits(room + VOLUME_SLIDER_WIDTH - volume_slider_width) {
+            let inside = app.lyrics_fullscreen.is_some();
+            let (icon, tip) = if inside {
+                (Icon::Shrink, gettext(app.locale, "Leave full screen (Esc)"))
+            } else {
+                (Icon::Expand, gettext(app.locale, "Full screen lyrics"))
+            };
+            if theme::icon_button(ui, icon, 18.0, palette.secondary, palette.text, &tip).clicked() {
+                app.actions.push(Action::SetLyricsFullscreen(!inside));
+            }
         }
-    }
+    });
     let controls = ui.add_enabled_ui(adjustable, |ui| {
         match thin_slider(
             ui,
@@ -1135,8 +1195,11 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
             "This device's volume can't be changed from Spotifast",
         ));
     }
+    if local {
+        ui.disable();
+    }
     ui.add_space(4.0);
-    let remote = now.is_some_and(|now| !now.local) && !app.targets_own_soloist();
+    let remote = !local && now.is_some_and(|now| !now.local) && !app.targets_own_soloist();
     // Playing elsewhere, the button shows that device's own icon.
     let icon = now
         .filter(|_| remote)

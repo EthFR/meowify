@@ -4973,7 +4973,24 @@ mod tests {
             app.settings.local_playlists["Road trip"],
             [std::path::PathBuf::from("song.mp3")]
         );
+        app.settings.sidebar_grid = true;
+        app.actions.extend([
+            Action::ToggleLibraryCardPin("local-folder:Weekend".into()),
+            Action::FocusSearch,
+            Action::SetVolume(35),
+        ]);
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.local_page(), &crate::model::LocalPage::Search);
+        assert_eq!(app.private_volume_percent(), 35);
+        assert!(
+            app.settings
+                .library_card_pins
+                .contains("local-folder:Weekend")
+        );
         let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, "What do you want to play?", Role::TextInput);
+        accessible_node(&tree, "Weekend · 1 playlist", Role::Button);
+        accessible_node(&tree, "Back", Role::Button);
         let online = accessible_node(&tree, "Online", Role::Button);
         accessible_frame(
             &ctx,
