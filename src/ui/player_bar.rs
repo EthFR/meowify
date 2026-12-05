@@ -424,6 +424,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     let palette = app.palette;
     let cy = region.center().y;
     let cover_rect = Rect::from_min_size(pos2(region.left() + 4.0, cy - 28.0), Vec2::splat(56.0));
+    tray_song_menu(app, ui, cover_rect);
 
     let Some(now) = now else {
         super::widgets::paint_cover(ui, &palette, None, cover_rect, 6.0, Icon::Music, None);
@@ -713,6 +714,32 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             }
         }
     }
+}
+
+fn tray_song_menu(app: &mut App, ui: &mut egui::Ui, anchor: Rect) {
+    let id = egui::Id::new("tray-song-actions");
+    if std::mem::take(&mut app.tray_song_actions_pending) {
+        egui::Popup::open_id(ui.ctx(), id);
+    }
+    if !egui::Popup::is_id_open(ui.ctx(), id) {
+        return;
+    }
+    let palette = app.palette;
+    egui::Popup::new(id, ui.ctx().clone(), anchor, ui.layer_id())
+        .kind(egui::PopupKind::Menu)
+        .layout(Layout::top_down_justified(Align::Min))
+        .align(egui::RectAlign::TOP_START)
+        .open_memory(None)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(super::widgets::menu_frame(&palette))
+        .show(|ui| {
+            if let Some(item) = app.now_playing_item() {
+                let context = app.editable_context_playlist();
+                super::widgets::item_menu(ui, app, &item, context.as_ref(), None);
+            } else {
+                theme::subtle(ui, &palette, &gettext(app.locale, "Nothing playing"));
+            }
+        });
 }
 
 /// The transport's button widths: icon buttons occupy icon size + 12; the

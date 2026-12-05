@@ -738,6 +738,7 @@ pub struct App {
     pub(crate) show_mini_queue: bool,
     pub(crate) show_mini_lyrics: bool,
     pub(crate) mini_queue_picker: bool,
+    pub(crate) tray_song_actions_pending: bool,
     pub(crate) now_playing_compact: bool,
     pub(crate) private_music: Vec<std::path::PathBuf>,
     pub(crate) private_importing: bool,
@@ -1042,6 +1043,7 @@ fn media_app() -> fastframe_now_playing::App {
 
 const TRAY_SHOW: &str = "show";
 const TRAY_MAIN_WINDOW: &str = "main-window";
+const TRAY_SONG_ACTIONS: &str = "song-actions";
 const TRAY_PLAY_PAUSE: &str = "play-pause";
 const TRAY_NEXT: &str = "next";
 const TRAY_PREVIOUS: &str = "previous";
@@ -1199,6 +1201,8 @@ fn tray_config() -> fastframe_tray::Config {
             MenuItem::action(TRAY_PLAY_PAUSE, play_pause_label(false)),
             MenuItem::action(TRAY_NEXT, "Next"),
             MenuItem::action(TRAY_PREVIOUS, "Previous"),
+            #[cfg(windows)]
+            MenuItem::action(TRAY_SONG_ACTIONS, "Song actions"),
             MenuItem::Separator,
             MenuItem::action(TRAY_QUIT, "Quit"),
         ],
@@ -1522,6 +1526,7 @@ impl App {
             show_mini_queue: false,
             show_mini_lyrics: false,
             mini_queue_picker: false,
+            tray_song_actions_pending: false,
             now_playing_compact: false,
             private_music: Vec::new(),
             private_importing: false,
@@ -6125,7 +6130,8 @@ impl App {
                         Action::HideWindow
                     }
                 }
-                Event::Menu(TRAY_MAIN_WINDOW) => {
+                Event::Menu(TRAY_MAIN_WINDOW | TRAY_SONG_ACTIONS) => {
+                    self.tray_song_actions_pending = event == Event::Menu(TRAY_SONG_ACTIONS);
                     if !self.settings.winamp_window {
                         Action::ShowWindow
                     } else if self.window_hidden {

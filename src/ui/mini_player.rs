@@ -363,9 +363,14 @@ fn track_footer(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>) {
     );
     let item = app.now_playing_item();
     let button_size = 18.0;
+    let lyrics = gettext(locale, "Lyrics");
+    let button_gap = 4.0;
     let text_width = ui.available_width()
-        - 4.0 * (button_size + theme::ICON_BUTTON_PAD + ui.spacing().item_spacing.x);
+        - 3.0 * (button_size + theme::ICON_BUTTON_PAD)
+        - 4.0 * button_gap
+        - theme::soft_button_width(ui, &lyrics);
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = button_gap;
         ui.allocate_ui_with_layout(
             vec2(text_width.max(0.0), 36.0),
             Layout::top_down(Align::Min),
@@ -387,39 +392,41 @@ fn track_footer(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>) {
                 }
             },
         );
-        for (icon, label, active, action) in [
-            (
-                Icon::ListEnd,
-                "Queue",
+        let queue = gettext(locale, "Queue");
+        let response = theme::icon_button(
+            ui,
+            Icon::ListEnd,
+            button_size,
+            if app.show_mini_queue {
+                palette.accent
+            } else {
+                palette.secondary
+            },
+            palette.text,
+            &queue,
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Checkbox,
+                true,
                 app.show_mini_queue,
-                Action::ToggleMiniQueue,
-            ),
-            (
-                Icon::Mic,
-                "Lyrics",
+                &queue,
+            )
+        });
+        if response.clicked() {
+            app.actions.push(Action::ToggleMiniQueue);
+        }
+        let response = theme::soft_button(ui, &palette, None, &lyrics, app.show_mini_lyrics);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Checkbox,
+                true,
                 app.show_mini_lyrics,
-                Action::ToggleMiniLyrics,
-            ),
-        ] {
-            let label = gettext(locale, label);
-            let response = theme::icon_button(
-                ui,
-                icon,
-                button_size,
-                if active {
-                    palette.accent
-                } else {
-                    palette.secondary
-                },
-                palette.text,
-                &label,
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, active, &label)
-            });
-            if response.clicked() {
-                app.actions.push(action);
-            }
+                &lyrics,
+            )
+        });
+        if response.clicked() {
+            app.actions.push(Action::ToggleMiniLyrics);
         }
         ui.push_id(item.as_ref().map(|item| item.uri()), |ui| {
             ui.add_enabled_ui(item.is_some(), |ui| {

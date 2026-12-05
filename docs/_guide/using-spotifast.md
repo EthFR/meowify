@@ -657,8 +657,9 @@ there is no song or the device refuses controls. The icons follow the system
 appearance and display scaling.
 
 Since 0.8.0, clicking or double-clicking the Windows tray icon shows
-and raises Spotifast. Use **Show or hide Spotifast** in the tray menu to hide
-it again.
+and raises Spotifast. Right-click the icon and select **Song actions** to
+open the current song's menu in the player. Use **Show or hide Meowify** to
+hide the window again.
 
 Closing to the tray removes the window and its preview. Reopening the main
 window or switching to the Winamp window creates its controls again. Media

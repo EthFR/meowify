@@ -4940,6 +4940,37 @@ mod tests {
     }
 
     #[test]
+    fn artwork_mini_player_shows_the_lyrics_label_at_minimum_size() {
+        let (ctx, mut app) = accessible_app("artwork-mini-player-lyrics-button");
+        let render = |app: &mut App, ui: &mut egui::Ui| {
+            crate::ui::mini_player::show(app, ui.ctx());
+        };
+        let size = egui::vec2(280.0, 360.0);
+        view_frame_sized(&ctx, &mut app, vec![], render, size);
+        let text = view_frame_sized(&ctx, &mut app, vec![], render, size);
+        let (_, caption) = text
+            .iter()
+            .find(|(label, _)| label == "Lyrics")
+            .expect("a visible Lyrics caption at the smallest size");
+        assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(*caption));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn tray_song_actions_show_the_current_song_menu() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("tray-song-actions-menu");
+        app.tray_song_actions_pending = true;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        for label in ["Add to queue", "Song info", "Listening", "Share"] {
+            accessible_node(&tree, label, Role::Button);
+        }
+        assert!(!app.tray_song_actions_pending);
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn artwork_mini_player_places_queue_and_lyrics_on_the_right() {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("artwork-mini-player-side-panels");
