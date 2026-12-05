@@ -1550,6 +1550,8 @@ pub enum Action {
     /// Open or close the Winamp window.
     ToggleWinampWindow,
     ToggleMiniPlayer,
+    ToggleMiniQueue,
+    ToggleMiniLyrics,
     /// The pointer or a key on a view of a Windows Media Player skin.
     WmpInput {
         view: u32,

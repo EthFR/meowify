@@ -211,7 +211,7 @@ pub(super) fn compact_card(app: &mut App, ui: &mut egui::Ui, now: Option<&crate:
     synced_card_contents(app, ui, Some(now), &palette, 220.0);
 }
 
-fn synced_card_contents(
+pub(super) fn synced_card_contents(
     app: &mut App,
     ui: &mut egui::Ui,
     now: Option<&crate::app::NowPlaying>,

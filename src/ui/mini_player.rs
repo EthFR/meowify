@@ -12,6 +12,16 @@ use crate::theme::{self, Icon};
 
 use super::widgets::{self, SliderEvent, thin_slider};
 
+const MIN_WIDTH: f32 = 280.0;
+const MIN_HEIGHT: f32 = 360.0;
+const QUEUE_WIDTH: f32 = 224.0;
+const LYRICS_WIDTH: f32 = 240.0;
+const PANEL_WIDTH_ID: &str = "mini-player-panel-width";
+
+pub(crate) fn reset_panel_size(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove::<f32>(egui::Id::new(PANEL_WIDTH_ID)));
+}
+
 pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
     let parent = ctx.viewport_id();
     if matches!(app.dialog, Some(Dialog::ConfirmPlaylistDuplicates { .. })) {
@@ -23,18 +33,20 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
         ViewportBuilder::default()
             .with_title("Meowify Mini Player")
             .with_inner_size([336.0, 458.0])
-            .with_min_inner_size([280.0, 360.0])
+            .with_min_inner_size([MIN_WIDTH, MIN_HEIGHT])
             .with_decorations(false)
+            .with_resizable(true)
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop),
         |ui, class| {
             if class == ViewportClass::EmbeddedWindow {
-                contents(app, ui, parent, false);
+                layout(app, ui, parent, false);
             } else {
                 if ui.input(|input| input.viewport().close_requested()) {
                     app.actions.push(Action::ToggleMiniPlayer);
                     return;
                 }
+                resize_grip(ui, &app.palette);
                 egui::CentralPanel::default()
                     .frame(
                         Frame::new()
@@ -42,10 +54,152 @@ pub(crate) fn show(app: &mut App, ctx: &egui::Context) {
                             .stroke(Stroke::new(1.0, app.palette.outline))
                             .inner_margin(Margin::same(11)),
                     )
-                    .show(ui, |ui| contents(app, ui, parent, true));
+                    .show(ui, |ui| layout(app, ui, parent, true));
             }
         },
     );
+}
+
+fn resize_grip(ui: &mut Ui, palette: &theme::Palette) {
+    let corner = ui.max_rect().right_bottom() - vec2(3.0, 3.0);
+    let grip = ui.interact(
+        Rect::from_min_max(corner - vec2(12.0, 12.0), corner + vec2(3.0, 3.0)),
+        ui.make_persistent_id("resize-mini-player"),
+        Sense::drag(),
+    );
+    if grip.hovered() || grip.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+    }
+    if grip.drag_started() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::BeginResize(
+            egui::ResizeDirection::SouthEast,
+        ));
+    }
+    let painter = ui
+        .ctx()
+        .layer_painter(egui::LayerId::new(egui::Order::Foreground, grip.id));
+    for offset in [4.0, 8.0] {
+        painter.line_segment(
+            [corner - vec2(offset, 0.0), corner - vec2(0.0, offset)],
+            Stroke::new(1.0, palette.secondary),
+        );
+    }
+}
+
+fn layout(app: &mut App, ui: &mut Ui, parent: ViewportId, native: bool) {
+    let panel_width = if app.show_mini_queue {
+        QUEUE_WIDTH
+    } else {
+        0.0
+    } + if app.show_mini_lyrics {
+        LYRICS_WIDTH
+    } else {
+        0.0
+    };
+    if native {
+        let id = egui::Id::new(PANEL_WIDTH_ID);
+        let previous = ui.data(|data| data.get_temp::<f32>(id)).unwrap_or(0.0);
+        if previous != panel_width {
+            let size = ui.ctx().content_rect().size();
+            ui.ctx()
+                .send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(
+                    MIN_WIDTH + panel_width,
+                    MIN_HEIGHT,
+                )));
+            ui.ctx().send_viewport_cmd(ViewportCommand::InnerSize(vec2(
+                (size.x - previous).max(MIN_WIDTH) + panel_width,
+                size.y,
+            )));
+            ui.data_mut(|data| data.insert_temp(id, panel_width));
+        }
+    } else if panel_width > 0.0 {
+        // An embedded egui window has no native geometry to resize.
+        let viewport = ui.ctx().content_rect();
+        ui.set_width((312.0 + panel_width).min((viewport.width() - 24.0).max(1.0)));
+        ui.set_height(408.0_f32.min((viewport.height() - 48.0).max(1.0)));
+    }
+
+    let action_start = app.actions.len();
+    if ui.available_width() >= MIN_WIDTH - 26.0 + panel_width {
+        let panel_frame = Frame::new()
+            .fill(app.palette.panel)
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(Margin::same(9));
+        if app.show_mini_queue {
+            egui::Panel::left("mini-player-queue")
+                .resizable(false)
+                .exact_size(QUEUE_WIDTH)
+                .show_separator_line(false)
+                .frame(panel_frame)
+                .show(ui, |ui| {
+                    panel_header(app, ui, "Queue", Action::ToggleMiniQueue);
+                    super::queue::compact_contents(app, ui);
+                });
+        }
+        if app.show_mini_lyrics {
+            egui::Panel::right("mini-player-lyrics")
+                .resizable(false)
+                .exact_size(LYRICS_WIDTH)
+                .show_separator_line(false)
+                .frame(panel_frame)
+                .show(ui, |ui| {
+                    panel_header(app, ui, "Lyrics", Action::ToggleMiniLyrics);
+                    let now = app.now_playing();
+                    let palette = app.palette;
+                    super::lyrics::synced_card_contents(
+                        app,
+                        ui,
+                        now.as_ref(),
+                        &palette,
+                        ui.available_height(),
+                    );
+                });
+        }
+    }
+    contents(app, ui, parent, native);
+    if app.actions[action_start..].iter().any(|action| {
+        matches!(
+            action,
+            Action::ShowDialog(_)
+                | Action::Open(_)
+                | Action::OpenSongDetails(_)
+                | Action::OpenSongRadio { .. }
+                | Action::NoteForSubject { .. }
+                | Action::SetFocusTimer(Some(_))
+        )
+    }) {
+        return_to_main(app, ui.ctx(), parent);
+    }
+}
+
+fn panel_header(app: &mut App, ui: &mut Ui, label: &'static str, close: Action) {
+    let palette = app.palette;
+    egui::Sides::new().shrink_left().show(
+        ui,
+        |ui| {
+            theme::text(
+                ui,
+                gettext(app.locale, label),
+                theme::semibold(14.0),
+                palette.text,
+            )
+        },
+        |ui| {
+            if theme::icon_button(
+                ui,
+                Icon::X,
+                14.0,
+                palette.secondary,
+                palette.text,
+                &gettext(app.locale, "Close"),
+            )
+            .clicked()
+            {
+                app.actions.push(close);
+            }
+        },
+    );
+    ui.add_space(6.0);
 }
 
 fn return_to_main(app: &mut App, ctx: &egui::Context, parent: ViewportId) {
@@ -130,21 +284,7 @@ fn contents(app: &mut App, ui: &mut Ui, parent: ViewportId, native: bool) {
         artwork_controls(app, ui, now, artwork, cover);
     }
     ui.add_space(3.0);
-    let action_start = app.actions.len();
     track_footer(app, ui, now.as_ref());
-    if app.actions[action_start..].iter().any(|action| {
-        matches!(
-            action,
-            Action::ShowDialog(_)
-                | Action::Open(_)
-                | Action::OpenSongDetails(_)
-                | Action::OpenSongRadio { .. }
-                | Action::NoteForSubject { .. }
-                | Action::SetFocusTimer(Some(_))
-        )
-    }) {
-        return_to_main(app, ui.ctx(), parent);
-    }
     if now.as_ref().is_some_and(|track| track.playing) {
         ui.ctx().request_repaint_after(Duration::from_millis(200));
         ui.ctx()
@@ -222,7 +362,7 @@ fn track_footer(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>) {
     let item = app.now_playing_item();
     let button_size = 18.0;
     let text_width = ui.available_width()
-        - 2.0 * (button_size + theme::ICON_BUTTON_PAD + ui.spacing().item_spacing.x);
+        - 4.0 * (button_size + theme::ICON_BUTTON_PAD + ui.spacing().item_spacing.x);
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
             vec2(text_width.max(0.0), 36.0),
@@ -245,6 +385,40 @@ fn track_footer(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>) {
                 }
             },
         );
+        for (icon, label, active, action) in [
+            (
+                Icon::ListEnd,
+                "Queue",
+                app.show_mini_queue,
+                Action::ToggleMiniQueue,
+            ),
+            (
+                Icon::Mic,
+                "Lyrics",
+                app.show_mini_lyrics,
+                Action::ToggleMiniLyrics,
+            ),
+        ] {
+            let label = gettext(locale, label);
+            let response = theme::icon_button(
+                ui,
+                icon,
+                button_size,
+                if active {
+                    palette.accent
+                } else {
+                    palette.secondary
+                },
+                palette.text,
+                &label,
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, active, &label)
+            });
+            if response.clicked() {
+                app.actions.push(action);
+            }
+        }
         ui.push_id(item.as_ref().map(|item| item.uri()), |ui| {
             ui.add_enabled_ui(item.is_some(), |ui| {
                 let add = theme::icon_button(
@@ -283,6 +457,7 @@ fn track_footer(app: &mut App, ui: &mut Ui, now: Option<&NowPlaying>) {
                     egui::Popup::menu(&more)
                         .align(egui::RectAlign::TOP_END)
                         .frame(widgets::menu_frame(&palette))
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| {
                             let context = app.editable_context_playlist();
                             widgets::item_menu(ui, app, item, context.as_ref(), None);

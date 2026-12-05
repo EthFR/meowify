@@ -4940,6 +4940,45 @@ mod tests {
     }
 
     #[test]
+    fn artwork_mini_player_places_queue_and_lyrics_on_opposite_sides() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("artwork-mini-player-side-panels");
+        app.show_mini_player = true;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let queue = accessible_node(&tree, "Queue", Role::CheckBox);
+        let lyrics = accessible_node(&tree, "Lyrics", Role::CheckBox);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![
+                accessible_action(queue, AccessibleAction::Click, None),
+                accessible_action(lyrics, AccessibleAction::Click, None),
+            ],
+        );
+        assert!(app.show_mini_queue && app.show_mini_lyrics);
+        assert!(!app.show_queue_panel && !app.show_lyrics_panel);
+
+        let render = |app: &mut App, ui: &mut egui::Ui| {
+            crate::ui::mini_player::show(app, ui.ctx());
+        };
+        let size = egui::vec2(800.0, 390.0);
+        view_frame_sized(&ctx, &mut app, vec![], render, size);
+        let text = view_frame_sized(&ctx, &mut app, vec![], render, size);
+        let x = |label| {
+            text.iter()
+                .filter(|(text, _)| text == label)
+                .min_by(|(_, a), (_, b)| a.top().total_cmp(&b.top()))
+                .unwrap_or_else(|| panic!("missing mini player heading {label:?}"))
+                .1
+                .left()
+        };
+        assert!(x("Queue") < x("Now playing"));
+        assert!(x("Now playing") < x("Lyrics"));
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn artwork_mini_player_fades_transport_with_artwork_hover() {
         use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("artwork-mini-player-hover");

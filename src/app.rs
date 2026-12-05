@@ -735,6 +735,8 @@ pub struct App {
     pub show_queue_panel: bool,
     pub(crate) show_now_playing_panel: bool,
     pub(crate) show_mini_player: bool,
+    pub(crate) show_mini_queue: bool,
+    pub(crate) show_mini_lyrics: bool,
     pub(crate) now_playing_compact: bool,
     pub(crate) private_music: Vec<std::path::PathBuf>,
     pub(crate) private_importing: bool,
@@ -1516,6 +1518,8 @@ impl App {
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_now_playing_panel: options.media_controls,
             show_mini_player: false,
+            show_mini_queue: false,
+            show_mini_lyrics: false,
             now_playing_compact: false,
             private_music: Vec::new(),
             private_importing: false,
@@ -4750,6 +4754,7 @@ impl App {
         }
         if matches!(self.page(), Page::Queue)
             || self.show_queue_panel
+            || (self.show_mini_player && self.show_mini_queue)
             || (self.settings.winamp_window && self.settings.playlist_open)
         {
             self.refresh_queue(true);
@@ -5067,7 +5072,10 @@ impl App {
                 self.refresh_devices();
             }
             let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
-            if (self.show_queue_panel || matches!(self.page(), Page::Queue) || playlist_open)
+            if (self.show_queue_panel
+                || (self.show_mini_player && self.show_mini_queue)
+                || matches!(self.page(), Page::Queue)
+                || playlist_open)
                 && !self.queue.is_loading()
                 && self
                     .queue_fetched_at
@@ -15075,6 +15083,25 @@ impl App {
             }
             Action::ToggleMiniPlayer => {
                 self.show_mini_player = !self.show_mini_player;
+                if !self.show_mini_player {
+                    self.show_mini_queue = false;
+                    self.show_mini_lyrics = false;
+                    crate::ui::mini_player::reset_panel_size(ctx);
+                }
+                ctx.request_repaint();
+            }
+            Action::ToggleMiniQueue => {
+                self.show_mini_queue = !self.show_mini_queue;
+                if self.show_mini_queue {
+                    self.refresh_queue(true);
+                }
+                ctx.request_repaint();
+            }
+            Action::ToggleMiniLyrics => {
+                self.show_mini_lyrics = !self.show_mini_lyrics;
+                if self.show_mini_lyrics {
+                    self.request_lyrics();
+                }
                 ctx.request_repaint();
             }
             Action::ToggleWinampWindow => {

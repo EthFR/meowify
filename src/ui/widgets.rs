@@ -679,6 +679,13 @@ pub fn menu_frame(palette: &Palette) -> egui::Frame {
         })
 }
 
+fn track_menu_width(ui: &Ui) -> f32 {
+    let viewport = ui.ctx().content_rect().width();
+    (viewport * 0.55)
+        .clamp(220.0, 300.0)
+        .min((viewport - 28.0).max(1.0))
+}
+
 /// Context menu for actions on selected tracks.
 ///
 /// Tracks stay in table order rather than selection order.
@@ -691,8 +698,7 @@ pub fn picked_menu(
 ) {
     let palette = app.palette;
     let locale = app.locale;
-    ui.set_min_width(220.0);
-    ui.set_max_width(300.0);
+    ui.set_width(track_menu_width(ui));
     let count = songs.len();
     let uris: Vec<String> = songs.iter().map(|item| item.uri().to_string()).collect();
     ui.add_space(4.0);
@@ -916,8 +922,7 @@ pub(crate) fn playlist_picker(
 ) -> egui::Response {
     let palette = app.palette;
     let locale = app.locale;
-    ui.set_min_width(220.0);
-    ui.set_max_width(300.0);
+    ui.set_width(track_menu_width(ui));
     let width = ui.available_width();
     let field_id = ui.make_persistent_id("playlist-filter");
     let highlight_id = ui.make_persistent_id("playlist-highlight");
@@ -1260,10 +1265,24 @@ fn item_menu_at(
     index: Option<usize>,
     position: Option<u32>,
 ) {
+    ui.set_width(track_menu_width(ui));
+    egui::ScrollArea::vertical()
+        .max_height((ui.ctx().content_rect().height() - 28.0).max(1.0))
+        .show(ui, |ui| {
+            item_menu_contents(ui, app, item, context, index, position)
+        });
+}
+
+fn item_menu_contents(
+    ui: &mut Ui,
+    app: &mut App,
+    item: &PlayableItem,
+    context: Option<&RowContext>,
+    index: Option<usize>,
+    position: Option<u32>,
+) {
     let palette = app.palette;
     let locale = app.locale;
-    ui.set_min_width(220.0);
-    ui.set_max_width(300.0);
     let uri = item.uri().to_string();
     let label = item.name().to_string();
     // A local file queues only on this computer's player (#1002).
@@ -2812,6 +2831,7 @@ fn track_row_contents(
         egui::Popup::menu(&more)
             .id(menu_id)
             .frame(menu_frame(&palette))
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 item_menu_at(
                     ui,
@@ -2902,6 +2922,7 @@ fn track_row_contents(
     }
     egui::Popup::context_menu(&response)
         .frame(menu_frame(&palette))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             // Right-clicking one of several picked rows acts on all of
             // them; on anything else it is the ordinary single-song menu,

@@ -389,6 +389,21 @@ fn queue_drop(ui: &egui::Ui, rect: egui::Rect) -> Option<Arc<DragTrack>> {
 /// section's heading.
 const SECTION_GAP: f32 = 14.0;
 
+pub(super) fn compact_contents(app: &mut App, ui: &mut egui::Ui) {
+    crate::autoscroll::show(
+        ui,
+        egui::ScrollArea::vertical()
+            .id_salt("mini-queue-scroll")
+            .auto_shrink([false, false])
+            .content_margin(Margin {
+                right: 10,
+                ..Margin::ZERO
+            }),
+        egui::Vec2b::new(false, true),
+        |ui| contents(app, ui, true),
+    );
+}
+
 fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
     let palette = app.palette;
     // Neither the Web API nor librespot can reorder or insert into a live
