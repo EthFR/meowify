@@ -208,17 +208,18 @@ pub(super) fn compact_card(app: &mut App, ui: &mut egui::Ui, now: Option<&crate:
     };
     ui.add(egui::Label::new(egui::RichText::new(&now.title).color(palette.secondary)).truncate());
     ui.add_space(8.0);
-    synced_card_contents(app, ui, Some(now), &palette, 220.0);
+    synced_card_contents(app, ui, Some(now), 220.0, theme::regular(14.0));
 }
 
 pub(super) fn synced_card_contents(
     app: &mut App,
     ui: &mut egui::Ui,
     now: Option<&crate::app::NowPlaying>,
-    palette: &theme::Palette,
     max_height: f32,
+    line_font: egui::FontId,
 ) {
     let locale = app.locale;
+    let palette = app.palette;
     let Some(now) = now else {
         ui.label(gettext(locale, "Play a song to see its lyrics."));
         return;
@@ -227,14 +228,14 @@ pub(super) fn synced_card_contents(
         || matches!(app.lyrics, Loadable::NotLoaded)
     {
         app.actions.push(Action::RequestCompactLyrics);
-        widgets::loading_row(ui, palette, locale);
+        widgets::loading_row(ui, &palette, locale);
         return;
     }
     match &app.lyrics {
-        Loadable::NotLoaded | Loadable::Loading => widgets::loading_row(ui, palette, locale),
+        Loadable::NotLoaded | Loadable::Loading => widgets::loading_row(ui, &palette, locale),
         Loadable::Failed(error) => {
             ui.label(error);
-            if theme::pill_button(ui, palette, &gettext(locale, "Try again"), false).clicked() {
+            if theme::pill_button(ui, &palette, &gettext(locale, "Try again"), false).clicked() {
                 app.actions.push(Action::RetryLyrics);
             }
         }
@@ -277,7 +278,7 @@ pub(super) fn synced_card_contents(
                         let galley = crate::bidi::layout(
                             ui.painter(),
                             text,
-                            theme::regular(14.0),
+                            line_font.clone(),
                             color,
                             ui.available_width(),
                             usize::MAX,

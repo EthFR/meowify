@@ -1552,6 +1552,9 @@ pub enum Action {
     ToggleMiniPlayer,
     ToggleMiniQueue,
     ToggleMiniLyrics,
+    ShowQueueSongPicker {
+        mini: bool,
+    },
     /// The pointer or a key on a view of a Windows Media Player skin.
     WmpInput {
         view: u32,

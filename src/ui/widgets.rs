@@ -2189,7 +2189,11 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) -> Option<RowPic
 }
 
 pub(crate) fn search_track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
-    track_row_with_actions(ui, app, row, true);
+    track_row_with_actions(ui, app, row, true, false);
+}
+
+pub(super) fn mini_queue_track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
+    track_row_with_actions(ui, app, row, false, true);
 }
 
 /// Also exposes the row body so a collection can navigate between whole songs.
@@ -2198,7 +2202,7 @@ pub(crate) fn track_row_response(
     app: &mut App,
     row: TrackRow<'_>,
 ) -> (egui::Response, Option<RowPick>) {
-    track_row_with_actions(ui, app, row, false)
+    track_row_with_actions(ui, app, row, false, false)
 }
 
 fn track_row_with_actions(
@@ -2206,6 +2210,7 @@ fn track_row_with_actions(
     app: &mut App,
     row: TrackRow<'_>,
     show_queue: bool,
+    mini_queue: bool,
 ) -> (egui::Response, Option<RowPick>) {
     // Virtual lists reuse the visible slots as they scroll. Keep focus and
     // accessibility actions attached to the song and its occurrence instead.
@@ -2222,7 +2227,7 @@ fn track_row_with_actions(
             .unwrap_or(row.index),
     ));
     ui.scope_builder(UiBuilder::new().id(id), |ui| {
-        track_row_contents(ui, app, row, show_queue)
+        track_row_contents(ui, app, row, show_queue, mini_queue)
     })
     .inner
 }
@@ -2232,6 +2237,7 @@ fn track_row_contents(
     app: &mut App,
     row: TrackRow<'_>,
     show_queue: bool,
+    mini_queue: bool,
 ) -> (egui::Response, Option<RowPick>) {
     let palette = app.palette;
     let row_height = if row.thin {
@@ -2341,15 +2347,16 @@ fn track_row_contents(
     }
     // The row highlight also shows keyboard focus. Do not add an outline
     // when a mouse click gives the row focus for arrow-key navigation.
-    let queue_move = matches!(row.context, RowContext::Queue)
-        && row.index < app.queued_rows_len()
-        && app.queue_locally_reorderable();
-    let queue_move_width = 14.0 + theme::ICON_BUTTON_PAD;
-    let cols = columns(
-        width - if queue_move { queue_move_width } else { 0.0 },
-        &row,
-        show_queue,
-    );
+    let queue_move =
+        matches!(row.context, RowContext::Queue) && app.can_remove_from_queue(row.index);
+    let queue_remove = queue_move && mini_queue;
+    let queue_button_width = 14.0 + theme::ICON_BUTTON_PAD;
+    let queue_edit_width =
+        queue_button_width * (u8::from(queue_move) + u8::from(queue_remove)) as f32;
+    let mut cols = columns(width - queue_edit_width, &row, show_queue);
+    if queue_remove {
+        cols.duration = 0.0;
+    }
     let painter = ui.painter().clone();
     let mut x = rect.left() + 8.0;
 
@@ -2442,7 +2449,7 @@ fn track_row_contents(
         }
         x += cols.cover;
     }
-    let right_fixed = cols.heart + cols.queue + cols.duration + cols.more + 8.0;
+    let right_fixed = cols.heart + cols.queue + cols.duration + cols.more + queue_edit_width + 8.0;
     let text_right =
         rect.right() - right_fixed - cols.plays - cols.added - cols.added_by - cols.album;
     let title_rect = Rect::from_min_max(
@@ -2792,15 +2799,18 @@ fn track_row_contents(
     }
 
     // Duration.
-    let duration_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.duration, row_height));
-    painter.text(
-        pos2(duration_rect.right() - 6.0, duration_rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        util::format_duration_ms(row.item.duration_ms()),
-        theme::regular(13.0),
-        palette.secondary,
-    );
-    x += cols.duration;
+    if cols.duration > 0.0 {
+        let duration_rect =
+            Rect::from_min_size(pos2(x, rect.top()), vec2(cols.duration, row_height));
+        painter.text(
+            pos2(duration_rect.right() - 6.0, duration_rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            util::format_duration_ms(row.item.duration_ms()),
+            theme::regular(13.0),
+            palette.secondary,
+        );
+        x += cols.duration;
+    }
 
     // More.
     // The row's menu stays alive while it is open: when the button existed
@@ -2847,8 +2857,8 @@ fn track_row_contents(
     // Row interactions.
     if queue_move && row.index > 0 {
         let cell = Rect::from_min_size(
-            pos2(rect.right() - queue_move_width, rect.top()),
-            vec2(queue_move_width, row_height),
+            pos2(rect.right() - queue_edit_width, rect.top()),
+            vec2(queue_button_width, row_height),
         );
         let mut child = ui.new_child(
             UiBuilder::new()
@@ -2869,6 +2879,31 @@ fn track_row_contents(
             app.actions.push(Action::MoveInQueue {
                 from: row.index,
                 to: row.index - 1,
+            });
+        }
+    }
+    if queue_remove {
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .id_salt("queue-remove")
+                .max_rect(Rect::from_min_size(
+                    pos2(rect.right() - queue_button_width, rect.top()),
+                    vec2(queue_button_width, row_height),
+                ))
+                .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+        );
+        if theme::icon_button(
+            &mut child,
+            Icon::Minus,
+            14.0,
+            palette.secondary,
+            palette.text,
+            &gettext(app.locale, "Remove from queue"),
+        )
+        .clicked()
+        {
+            app.actions.push(Action::RemoveFromQueue {
+                rows: vec![(row.index, row.item.uri().to_string())],
             });
         }
     }

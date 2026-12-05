@@ -9,6 +9,22 @@ use crate::model::{Action, Dialog, Loadable, Page, QueueSongSource};
 use crate::theme;
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
+    if !mini_queue_picker_open(app) {
+        show_in_viewport(app, ctx, egui::Id::new("dialog"));
+    }
+}
+
+pub(super) fn show_mini_queue_picker(app: &mut App, ctx: &egui::Context) {
+    if mini_queue_picker_open(app) {
+        show_in_viewport(app, ctx, egui::Id::new("mini-queue-dialog"));
+    }
+}
+
+fn mini_queue_picker_open(app: &App) -> bool {
+    app.mini_queue_picker && matches!(app.dialog, Some(Dialog::AddQueueSongs { .. }))
+}
+
+fn show_in_viewport(app: &mut App, ctx: &egui::Context, id: egui::Id) {
     let Some(dialog) = app.dialog.clone() else {
         return;
     };
@@ -29,8 +45,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             spread: 0,
             color: palette.shadow,
         });
-    let response = egui::Modal::new(egui::Id::new("dialog"))
-        .area(egui::Modal::default_area(egui::Id::new("dialog")).fade_in(!crate::motion::reduced(ctx)))
+    let response = egui::Modal::new(id)
+        .area(egui::Modal::default_area(id).fade_in(!crate::motion::reduced(ctx)))
         .frame(frame)
         .backdrop_color(egui::Color32::from_black_alpha(if palette.dark {
             150

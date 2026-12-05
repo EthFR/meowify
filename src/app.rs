@@ -737,6 +737,7 @@ pub struct App {
     pub(crate) show_mini_player: bool,
     pub(crate) show_mini_queue: bool,
     pub(crate) show_mini_lyrics: bool,
+    pub(crate) mini_queue_picker: bool,
     pub(crate) now_playing_compact: bool,
     pub(crate) private_music: Vec<std::path::PathBuf>,
     pub(crate) private_importing: bool,
@@ -1520,6 +1521,7 @@ impl App {
             show_mini_player: false,
             show_mini_queue: false,
             show_mini_lyrics: false,
+            mini_queue_picker: false,
             now_playing_compact: false,
             private_music: Vec::new(),
             private_importing: false,
@@ -14094,6 +14096,7 @@ impl App {
                 }
             }
             Action::ShowDialog(mut dialog) => {
+                self.mini_queue_picker = false;
                 if let Dialog::EditPlaylist { id, cover, .. } = &mut dialog
                     && let Some(request) = self.cover_uploads.get(id)
                 {
@@ -14122,6 +14125,7 @@ impl App {
                 if matches!(self.dialog, Some(Dialog::PersonalAppIntro)) {
                     self.intro_answered(jiff::Timestamp::now());
                 }
+                self.mini_queue_picker = false;
                 self.dialog = self.duplicate_prompts.pop_front();
             }
             Action::CloseAudioKeyBanner => {
@@ -15084,6 +15088,9 @@ impl App {
             Action::ToggleMiniPlayer => {
                 self.show_mini_player = !self.show_mini_player;
                 if !self.show_mini_player {
+                    if self.mini_queue_picker {
+                        self.apply(Action::CloseDialog, ctx);
+                    }
                     self.show_mini_queue = false;
                     self.show_mini_lyrics = false;
                     crate::ui::mini_player::reset_panel_size(ctx);
@@ -15103,6 +15110,16 @@ impl App {
                     self.request_lyrics();
                 }
                 ctx.request_repaint();
+            }
+            Action::ShowQueueSongPicker { mini } => {
+                self.dialog = Some(Dialog::AddQueueSongs {
+                    source: Default::default(),
+                    collection: None,
+                    query: String::new(),
+                    request: None,
+                    results: Loadable::NotLoaded,
+                });
+                self.mini_queue_picker = mini;
             }
             Action::ToggleWinampWindow => {
                 // One window at a time: this one closes and the loop in

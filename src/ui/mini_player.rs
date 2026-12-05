@@ -121,21 +121,7 @@ fn layout(app: &mut App, ui: &mut Ui, parent: ViewportId, native: bool) {
 
     let action_start = app.actions.len();
     if ui.available_width() >= MIN_WIDTH - 26.0 + panel_width {
-        let panel_frame = Frame::new()
-            .fill(app.palette.panel)
-            .corner_radius(egui::CornerRadius::same(8))
-            .inner_margin(Margin::same(9));
-        if app.show_mini_queue {
-            egui::Panel::left("mini-player-queue")
-                .resizable(false)
-                .exact_size(QUEUE_WIDTH)
-                .show_separator_line(false)
-                .frame(panel_frame)
-                .show(ui, |ui| {
-                    panel_header(app, ui, "Queue", Action::ToggleMiniQueue);
-                    super::queue::compact_contents(app, ui);
-                });
-        }
+        let panel_frame = Frame::new().inner_margin(Margin::same(9));
         if app.show_mini_lyrics {
             egui::Panel::right("mini-player-lyrics")
                 .resizable(false)
@@ -145,14 +131,24 @@ fn layout(app: &mut App, ui: &mut Ui, parent: ViewportId, native: bool) {
                 .show(ui, |ui| {
                     panel_header(app, ui, "Lyrics", Action::ToggleMiniLyrics);
                     let now = app.now_playing();
-                    let palette = app.palette;
                     super::lyrics::synced_card_contents(
                         app,
                         ui,
                         now.as_ref(),
-                        &palette,
                         ui.available_height(),
+                        theme::semibold(18.0),
                     );
+                });
+        }
+        if app.show_mini_queue {
+            egui::Panel::right("mini-player-queue")
+                .resizable(false)
+                .exact_size(QUEUE_WIDTH)
+                .show_separator_line(false)
+                .frame(panel_frame)
+                .show(ui, |ui| {
+                    panel_header(app, ui, "Queue", Action::ToggleMiniQueue);
+                    super::queue::compact_contents(app, ui);
                 });
         }
     }
@@ -170,6 +166,7 @@ fn layout(app: &mut App, ui: &mut Ui, parent: ViewportId, native: bool) {
     }) {
         return_to_main(app, ui.ctx(), parent);
     }
+    super::dialogs::show_mini_queue_picker(app, ui.ctx());
 }
 
 fn panel_header(app: &mut App, ui: &mut Ui, label: &'static str, close: Action) {
@@ -185,6 +182,11 @@ fn panel_header(app: &mut App, ui: &mut Ui, label: &'static str, close: Action) 
             )
         },
         |ui| {
+            if matches!(close, Action::ToggleMiniQueue)
+                && super::queue::add_songs_button(ui, &palette, app.locale)
+            {
+                app.actions.push(Action::ShowQueueSongPicker { mini: true });
+            }
             if theme::icon_button(
                 ui,
                 Icon::X,

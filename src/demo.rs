@@ -4940,7 +4940,7 @@ mod tests {
     }
 
     #[test]
-    fn artwork_mini_player_places_queue_and_lyrics_on_opposite_sides() {
+    fn artwork_mini_player_places_queue_and_lyrics_on_the_right() {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("artwork-mini-player-side-panels");
         app.show_mini_player = true;
@@ -4973,8 +4973,55 @@ mod tests {
                 .1
                 .left()
         };
-        assert!(x("Queue") < x("Now playing"));
-        assert!(x("Now playing") < x("Lyrics"));
+        assert!(x("Now playing") < x("Queue"));
+        assert!(x("Queue") < x("Lyrics"));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn artwork_mini_player_edits_the_local_queue_without_leaving() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("artwork-mini-player-edit-queue");
+        let initial = seed_queued_songs(&mut app);
+        app.show_mini_player = true;
+        app.show_mini_queue = true;
+        let click = |app: &mut App, label| {
+            accessible_frame(&ctx, app, vec![]);
+            let tree = accessible_frame(&ctx, app, vec![]);
+            let button = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.label() == Some(label) && node.role() == Role::Button)
+                .filter_map(|(id, node)| Some((*id, node.bounds()?.y0)))
+                .min_by(|(_, a), (_, b)| a.total_cmp(b))
+                .unwrap_or_else(|| panic!("missing mini queue button {label:?}"))
+                .0;
+            accessible_frame(
+                &ctx,
+                app,
+                vec![accessible_action(button, AccessibleAction::Click, None)],
+            );
+        };
+        click(&mut app, "Move up in queue");
+        assert_eq!(
+            app.manual_queue,
+            [initial[1].clone(), initial[0].clone(), initial[2].clone()]
+        );
+        click(&mut app, "Remove from queue");
+        assert_eq!(app.manual_queue, [initial[0].clone(), initial[2].clone()]);
+
+        click(&mut app, "Add songs");
+        assert!(app.mini_queue_picker && app.show_mini_player);
+        let song = track(101);
+        if let Some(Dialog::AddQueueSongs { results, .. }) = &mut app.dialog {
+            *results = Loadable::Loaded(vec![song.clone()].into());
+        } else {
+            panic!("expected the mini queue song picker");
+        }
+        click(&mut app, "Add");
+        assert_eq!(app.manual_queue.last(), Some(&song.uri));
+        click(&mut app, "Done");
+        assert!(!app.mini_queue_picker && app.dialog.is_none() && app.show_mini_player);
         app.backend.shutdown();
     }
 

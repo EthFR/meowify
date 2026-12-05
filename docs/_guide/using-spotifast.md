@@ -200,8 +200,10 @@ Choose **Mini player** in the playback bar or its options menu to open an
 always-on-top window with the current cover, playback controls, and progress.
 Hover over the artwork to reveal playback, Shuffle, Repeat, and the seek bar.
 Use **Queue** and **Lyrics** beside **Add to playlist** to show compact panels
-to the left and right of the cover. Drag the bottom-right corner to resize
-the mini player.
+to the right of the cover. Use **Add songs** to search or browse saved playlists
+and albums. When this computer is the active player, use the arrows or drag
+to reorder songs under **Playing next**, or use the minus button to remove one.
+Drag the bottom-right corner to resize the mini player.
 The window follows the main app's theme. Use **Add to playlist** to find a
 destination for the current song, or **More** for the song menu.
 Use **Return to Meowify** to close the mini player and focus the main window.

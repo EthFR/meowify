@@ -7,7 +7,7 @@ use egui::{Align, Frame, Layout, Margin, Rect, UiBuilder};
 use crate::api::models::PlayableItem;
 use crate::app::App;
 use crate::i18n::{Locale, gettext};
-use crate::model::{Action, Dialog, DragTrack, Loadable, QueueTab, RowContext};
+use crate::model::{Action, DragTrack, Loadable, QueueTab, RowContext};
 use crate::theme::{self, Icon};
 
 use super::widgets::{self, TrackRow};
@@ -34,7 +34,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
         });
     });
     ui.add_space(12.0);
-    contents(app, ui, false);
+    contents(app, ui, false, false);
 }
 
 pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
@@ -148,7 +148,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                 }),
             egui::Vec2b::new(false, true),
             |ui| match app.queue_tab {
-                QueueTab::Queue => contents(app, ui, true),
+                QueueTab::Queue => contents(app, ui, true, false),
                 QueueTab::Recents => recents_contents(app, ui),
             },
         );
@@ -306,13 +306,17 @@ pub fn fullscreen_column(app: &mut App, ui: &mut egui::Ui) {
             }),
         egui::Vec2b::new(false, true),
         |ui| match app.queue_tab {
-            QueueTab::Queue => contents(app, ui, true),
+            QueueTab::Queue => contents(app, ui, true, false),
             QueueTab::Recents => recents_contents(app, ui),
         },
     );
 }
 
-fn add_songs_button(ui: &mut egui::Ui, palette: &theme::Palette, locale: Locale) -> bool {
+pub(super) fn add_songs_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: Locale,
+) -> bool {
     theme::icon_button(
         ui,
         Icon::Plus,
@@ -325,13 +329,8 @@ fn add_songs_button(ui: &mut egui::Ui, palette: &theme::Palette, locale: Locale)
 }
 
 fn open_song_picker(app: &mut App) {
-    app.actions.push(Action::ShowDialog(Dialog::AddQueueSongs {
-        source: Default::default(),
-        collection: None,
-        query: String::new(),
-        request: None,
-        results: Loadable::NotLoaded,
-    }));
+    app.actions
+        .push(Action::ShowQueueSongPicker { mini: false });
 }
 
 /// Saves the current and upcoming queue as a playlist.
@@ -400,11 +399,11 @@ pub(super) fn compact_contents(app: &mut App, ui: &mut egui::Ui) {
                 ..Margin::ZERO
             }),
         egui::Vec2b::new(false, true),
-        |ui| contents(app, ui, true),
+        |ui| contents(app, ui, true, true),
     );
 }
 
-fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
+fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool, mini: bool) {
     let palette = app.palette;
     // Neither the Web API nor librespot can reorder or insert into a live
     // remote queue, so without local playback active every drop just
@@ -592,7 +591,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
                 },
                 crate::motion::seconds(ui.ctx(), 0.12),
             );
-            queue_row(app, ui, index, compact, shift);
+            queue_row(app, ui, index, compact, shift, mini);
             ui.allocate_space(egui::vec2(width, gap));
         });
         if let Some(slot) = move_slot {
@@ -654,7 +653,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
         );
         ui.add_space(4.0);
         widgets::virtual_rows(ui, queue_len - queued_len, row_height, |ui, index| {
-            queue_row(app, ui, queued_len + index, compact, 0.0);
+            queue_row(app, ui, queued_len + index, compact, 0.0, false);
         });
     }
 }
@@ -795,7 +794,14 @@ fn recents_contents(app: &mut App, ui: &mut egui::Ui) {
 /// One row of the queue, numbered and indexed by its place in the whole
 /// queue, whichever section it sits in. `shift` parts rows around the slot
 /// a dragged row would land in, in the "Playing next" section only.
-fn queue_row(app: &mut App, ui: &mut egui::Ui, index: usize, compact: bool, shift: f32) {
+fn queue_row(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    index: usize,
+    compact: bool,
+    shift: f32,
+    mini: bool,
+) {
     let Some(item) = app
         .queue
         .get()
@@ -823,5 +829,9 @@ fn queue_row(app: &mut App, ui: &mut egui::Ui, index: usize, compact: bool, shif
         picked_positions: &[],
         position: None,
     };
-    widgets::track_row(ui, app, row);
+    if mini {
+        widgets::mini_queue_track_row(ui, app, row);
+    } else {
+        widgets::track_row(ui, app, row);
+    }
 }
