@@ -2347,7 +2347,17 @@ fn track_row_contents(
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, row_height), Sense::click_and_drag());
     let rect = rect.translate(vec2(0.0, row.shift));
-    let unavailable = !app.row_playable(row.item);
+    let remote_queue_jump =
+        matches!(row.context, RowContext::Queue) && !app.can_play_queue_row(row.index);
+    let unavailable = !app.row_playable(row.item) || remote_queue_jump;
+    let response = if remote_queue_jump {
+        response.on_hover_text(gettext(
+            app.locale,
+            "Switch to This computer to play this song without skipping the queue.",
+        ))
+    } else {
+        response
+    };
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::Button,

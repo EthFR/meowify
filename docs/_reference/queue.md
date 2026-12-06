@@ -135,14 +135,11 @@ not consume a queue row or restore an older queue saved on this computer.
 4. **Next removes the top row right away.** The app doesn't wait for
    Spotify to confirm it.
 
-5. **Playing a row from the queue skips to it.** The rows above it are
-   skipped and removed, as if you had pressed Next down to it. The rows
-   below it stay, and the playlist keeps going afterwards. On this
-   computer the rows above leave the queue without playing, so only the
-   chosen song loads and no song in between is heard or named. Previous
-   then returns to the song that was playing, not to a skipped row. Another
-   device, Soloist included, cannot have a song taken out of its queue, so
-   it steps down to the row with one skip per row.
+5. **Playing a queue row removes just that occurrence.** This computer
+   starts the selected song and keeps the other upcoming rows in their
+   original order. Another device, including Soloist, supports playing
+   the first upcoming row. Selecting a deeper row requires this
+   computer's built-in player.
 
 6. **Starting a playlist or album keeps your songs.** The rows underneath
    change to the new collection; your songs stay under **Playing next**

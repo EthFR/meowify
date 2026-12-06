@@ -301,10 +301,8 @@ pub enum PlayerCommand {
     AddToQueue(String),
     /// Withdraw the queued radio suggestion while leaving the context alone.
     RemoveSmartShuffleSuggestion(String),
-    /// Take one upcoming row out of the engine's own queue without playing
-    /// it. `index` counts the rows shown under Playing next and Next up;
-    /// the engine ignores the command when the row there is another song.
-    RemoveNextTrack {
+    /// Play one upcoming occurrence while preserving the rest of the queue.
+    PlayQueuedTrack {
         index: usize,
         uri: String,
     },
@@ -1075,8 +1073,47 @@ impl Engine {
                     spirc.remove_next_track(queued.count(), SpotifyUri::from_uri(&uri)?)?;
                 }
             }
-            PlayerCommand::RemoveNextTrack { index, uri } => {
-                spirc.remove_next_track(index, SpotifyUri::from_uri(&uri)?)?
+            PlayerCommand::PlayQueuedTrack { index, uri } => {
+                let chosen = SpotifyUri::from_uri(&uri)?;
+                let snapshot = spirc.watch_player_state();
+                let state = snapshot.borrow().clone();
+                let tracks: Vec<_> = state
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|state| &state.next_tracks)
+                    .filter(|track| {
+                        track
+                            .metadata
+                            .get("hidden")
+                            .is_none_or(|value| value != "true")
+                    })
+                    .collect();
+                let Some(track) = tracks.get(index).filter(|track| track.uri == uri) else {
+                    anyhow::bail!("The playback queue changed. Try selecting the song again.");
+                };
+                if index != 0 {
+                    let manual: Vec<_> = tracks
+                        .iter()
+                        .take_while(|track| track.provider == "queue")
+                        .enumerate()
+                        .filter(|(at, _)| *at != index)
+                        .map(|(_, track)| SpotifyUri::from_uri(&track.uri))
+                        .collect::<Result<_, _>>()?;
+                    // Bring the choice to the front of the manual queue. Keep
+                    // the context loaded so the other context tracks stay put.
+                    if track.provider != "queue" {
+                        spirc.remove_next_track(index, chosen.clone())?;
+                    }
+                    if track.provider == "queue" || !manual.is_empty() {
+                        spirc.clear_queue()?;
+                    }
+                    spirc.add_to_queue(chosen)?;
+                    for track in manual {
+                        spirc.add_to_queue(track)?;
+                    }
+                }
+                spirc.next()?;
+                spirc.play()?;
             }
             PlayerCommand::Seek(position_ms) => spirc.set_position_ms(position_ms)?,
             PlayerCommand::Volume(volume) => self.note_volume(volume, false)?,
@@ -1173,7 +1210,10 @@ fn command_interrupts_audio(state: &LocalState, command: &PlayerCommand) -> bool
     state.playback == Playback::Playing
         && matches!(
             command,
-            PlayerCommand::Next | PlayerCommand::Previous | PlayerCommand::Load(_)
+            PlayerCommand::Next
+                | PlayerCommand::Previous
+                | PlayerCommand::PlayQueuedTrack { .. }
+                | PlayerCommand::Load(_)
         )
 }
 
