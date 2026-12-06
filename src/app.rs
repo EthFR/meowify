@@ -442,7 +442,14 @@ pub struct App {
     /// from. Finding the file touches the disk and the controls are synced
     /// every frame, so the answer is kept until the artwork changes.
     media_art: Option<(String, PathBuf)>,
+    #[cfg(not(windows))]
     tray: Option<fastframe_tray::Tray>,
+    #[cfg(windows)]
+    tray: Option<crate::windows_tray::Tray>,
+    #[cfg(windows)]
+    tray_menu: Option<crate::windows_tray::Menu>,
+    #[cfg(windows)]
+    tray_only_window: bool,
     /// A hidden start's deadline for a panel to show the tray item: a start
     /// at login can beat the desktop's tray host, and without one by then
     /// the window opens, since nothing else could bring it back.
@@ -462,6 +469,7 @@ pub struct App {
     #[cfg(test)]
     autostart_sent: Vec<crate::backend::AutostartRequest>,
     /// Whether the tray menu last offered Pause rather than Play.
+    #[cfg(not(windows))]
     tray_playing: bool,
     /// The system's power and session state.
     power: crate::power::Power,
@@ -1051,12 +1059,17 @@ fn media_app() -> fastframe_now_playing::App {
     app
 }
 
+#[cfg(not(windows))]
 const TRAY_SHOW: &str = "show";
+#[cfg(not(windows))]
 const TRAY_MAIN_WINDOW: &str = "main-window";
-const TRAY_SONG_ACTIONS: &str = "song-actions";
+#[cfg(not(windows))]
 const TRAY_PLAY_PAUSE: &str = "play-pause";
+#[cfg(not(windows))]
 const TRAY_NEXT: &str = "next";
+#[cfg(not(windows))]
 const TRAY_PREVIOUS: &str = "previous";
+#[cfg(not(windows))]
 const TRAY_QUIT: &str = "quit";
 
 /// What the shell around `eframe::run_native` does with the app between
@@ -1085,14 +1098,11 @@ impl fastframe_shell::Resident for App {
     fn headless_frame(&mut self, ctx: &egui::Context) -> fastframe_shell::Headless {
         use fastframe_shell::Headless;
         self.background_frame(ctx);
-        let tray_shown = self
-            .tray
-            .as_ref()
-            .is_some_and(fastframe_tray::Tray::is_shown);
+        let tray_shown = self.tray.as_ref().is_some_and(|tray| tray.is_shown());
         self.check_tray_wait(Instant::now(), tray_shown);
         if self.quit_requested {
             Headless::Quit
-        } else if self.wants_show {
+        } else if self.wants_show || self.pending_tray_window() {
             Headless::Show
         } else if self.tray_wait.is_some() {
             // Look for the panel each tick until it shows the item or the
@@ -1166,6 +1176,7 @@ const LYRICS_RETRIES: [Duration; 4] = [
 const SOLOIST_VOLUME_PACE: Duration = Duration::from_millis(100);
 
 /// The tray menu's Play or Pause entry, for what is playing.
+#[cfg(not(windows))]
 fn play_pause_label(playing: bool) -> &'static str {
     if playing { "Pause" } else { "Play" }
 }
@@ -1196,6 +1207,7 @@ fn tray_icon_colour(choice: crate::settings::TrayIcon) -> fastframe_tray::IconCo
 
 /// The tray item: Spotifast's icon, and a menu that shows or hides the
 /// window, controls playback and quits.
+#[cfg(not(windows))]
 fn tray_config() -> fastframe_tray::Config {
     use fastframe_tray::MenuItem;
     fastframe_tray::Config {
@@ -1211,8 +1223,6 @@ fn tray_config() -> fastframe_tray::Config {
             MenuItem::action(TRAY_PLAY_PAUSE, play_pause_label(false)),
             MenuItem::action(TRAY_NEXT, "Next"),
             MenuItem::action(TRAY_PREVIOUS, "Previous"),
-            #[cfg(windows)]
-            MenuItem::action(TRAY_SONG_ACTIONS, "Song actions"),
             MenuItem::Separator,
             MenuItem::action(TRAY_QUIT, "Quit"),
         ],
@@ -1316,9 +1326,15 @@ impl App {
             media_controls
         };
         let wake = waker.clone();
+        #[cfg(not(windows))]
         let mut tray = options
             .tray
             .then(|| fastframe_tray::Tray::spawn(tray_config(), move || wake.wake()))
+            .flatten();
+        #[cfg(windows)]
+        let mut tray = options
+            .tray
+            .then(|| crate::windows_tray::Tray::spawn(move || wake.wake()))
             .flatten();
         if let Some(tray) = &mut tray {
             tray.set_icon_colour(tray_icon_colour(settings.tray_icon));
@@ -1366,6 +1382,10 @@ impl App {
             system_appearance,
             media_art: None,
             tray,
+            #[cfg(windows)]
+            tray_menu: None,
+            #[cfg(windows)]
+            tray_only_window: false,
             tray_wait: None,
             autostart: None,
             autostart_wanted: None,
@@ -1373,6 +1393,7 @@ impl App {
             autostart_live: options.autostart,
             #[cfg(test)]
             autostart_sent: Vec::new(),
+            #[cfg(not(windows))]
             tray_playing: false,
             power,
             follows_reachability: cfg!(target_os = "macos"),
@@ -1740,6 +1761,10 @@ impl App {
     /// Per-window setup: fonts, icons, loaders, theme. Called every time a
     /// window is (re)created around this long-lived application state.
     pub fn attach(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        {
+            self.tray_only_window = false;
+        }
         theme::install(ctx);
         ctx.add_bytes_loader(std::sync::Arc::new(self.backend.art().clone()));
         ctx.add_image_loader(std::sync::Arc::new(self.backend.art().scaler()));
@@ -1773,6 +1798,7 @@ impl App {
         {
             self.dock_icon_shown = None;
         }
+        #[cfg(not(windows))]
         if let Some(tray) = &mut self.tray {
             tray.attach();
         }
@@ -1824,6 +1850,11 @@ impl App {
     /// The window is gone but the process stays: audio, the tray, and the
     /// media controls keep running until Show or Quit.
     pub fn window_gone(&mut self) {
+        #[cfg(windows)]
+        {
+            self.tray_only_window = false;
+            self.tray_menu = None;
+        }
         self.forget_skin_textures();
         self.window_hidden = true;
         self.hide_intent = false;
@@ -1835,9 +1866,7 @@ impl App {
     /// Whether closing the window keeps the app in the tray rather than
     /// quitting.
     pub fn hides_to_tray(&self) -> bool {
-        self.tray
-            .as_ref()
-            .is_some_and(fastframe_tray::Tray::is_shown)
+        self.tray.as_ref().is_some_and(|tray| tray.is_shown())
             && self.settings.keep_playing_in_background
     }
 
@@ -1847,6 +1876,7 @@ impl App {
     fn begin_hidden_start(&mut self, now: Instant) {
         self.window_hidden = true;
         if let Some(tray) = &mut self.tray {
+            #[cfg(not(windows))]
             tray.create_item();
             if !tray.is_shown() {
                 self.tray_wait = Some(now + TRAY_WAIT);
@@ -6165,6 +6195,7 @@ impl App {
         }
     }
 
+    #[cfg(not(windows))]
     fn handle_tray(&mut self) {
         use fastframe_tray::Event;
         let Some(events) = self.tray.as_ref().map(fastframe_tray::Tray::events) else {
@@ -6180,8 +6211,7 @@ impl App {
                         Action::HideWindow
                     }
                 }
-                Event::Menu(TRAY_MAIN_WINDOW | TRAY_SONG_ACTIONS) => {
-                    self.tray_song_actions_pending = event == Event::Menu(TRAY_SONG_ACTIONS);
+                Event::Menu(TRAY_MAIN_WINDOW) => {
                     if !self.settings.winamp_window {
                         Action::ShowWindow
                     } else if self.window_hidden {
@@ -6201,6 +6231,137 @@ impl App {
             };
             self.actions.push(action);
         }
+    }
+
+    #[cfg(windows)]
+    fn handle_tray(&mut self, ctx: &egui::Context) {
+        use crate::windows_tray::{Choice, Event, Menu};
+        let events = self
+            .tray
+            .as_ref()
+            .map(crate::windows_tray::Tray::events)
+            .unwrap_or_default();
+        for event in events {
+            match event {
+                Event::Show if self.tray_only_window => {
+                    self.choose_tray_menu(Choice::ShowHide, ctx)
+                }
+                Event::Show => {
+                    self.tray_menu = None;
+                    self.actions.push(Action::ShowWindow);
+                }
+                Event::Menu(position) => self.tray_menu = Some(Menu::new(position)),
+            }
+        }
+
+        if self.tray_only_window
+            && self.tray_menu.is_some()
+            && ctx.input(|input| input.viewport().close_requested())
+        {
+            self.choose_tray_menu(Choice::Dismiss, ctx);
+        } else if let Some(choice) = self.tray_menu.as_ref().and_then(Menu::take_choice) {
+            self.choose_tray_menu(choice, ctx);
+        }
+
+        if !self.window_hidden
+            && let Some(menu) = self.tray_menu.clone()
+        {
+            let state = self.tray_menu_state();
+            ctx.show_viewport_deferred(
+                egui::ViewportId::from_hash_of("windows-tray-menu"),
+                crate::windows_tray::viewport(menu.position),
+                move |ui, _| menu.draw(ui, state),
+            );
+        }
+    }
+
+    fn pending_tray_window(&self) -> bool {
+        #[cfg(windows)]
+        return self.tray_menu.is_some();
+        #[cfg(not(windows))]
+        false
+    }
+
+    #[cfg(windows)]
+    pub fn tray_menu_position(&self) -> Option<egui::Pos2> {
+        self.tray_menu
+            .as_ref()
+            .filter(|_| self.window_hidden)
+            .map(|menu| menu.position)
+    }
+
+    #[cfg(all(windows, feature = "demo"))]
+    pub(crate) fn demo_tray_menu(&mut self) {
+        self.window_hidden = true;
+        self.tray_menu = Some(crate::windows_tray::Menu::new(egui::pos2(180.0, 160.0)));
+    }
+
+    #[cfg(windows)]
+    pub fn attach_tray_menu(&mut self, ctx: &egui::Context) {
+        self.tray_only_window = true;
+        self.wants_show = false;
+        theme::install(ctx);
+        ctx.set_theme(self.theme_preference());
+        self.applied_dark = None;
+        self.apply_theme(ctx);
+    }
+
+    #[cfg(windows)]
+    pub fn draw_tray_menu(&mut self, ui: &mut egui::Ui) {
+        self.apply_theme(ui.ctx());
+        if let Some(menu) = &self.tray_menu {
+            menu.draw(ui, self.tray_menu_state());
+        }
+    }
+
+    #[cfg(windows)]
+    fn tray_menu_state(&self) -> crate::windows_tray::State {
+        let now = self.now_playing();
+        crate::windows_tray::State {
+            locale: self.locale,
+            palette: self.palette,
+            hidden: self.window_hidden,
+            playing: now.as_ref().is_some_and(|item| item.playing),
+            has_song: now.is_some(),
+        }
+    }
+
+    #[cfg(windows)]
+    fn choose_tray_menu(&mut self, choice: crate::windows_tray::Choice, ctx: &egui::Context) {
+        use crate::windows_tray::Choice;
+        self.tray_menu = None;
+        let opens_main = matches!(choice, Choice::Main | Choice::Song)
+            || (matches!(choice, Choice::ShowHide) && self.window_hidden);
+        if self.tray_only_window {
+            // The root viewport is just the menu. Returning to the desktop
+            // replaces it with the main window; other choices leave it hidden.
+            self.switch_intent = opens_main;
+            self.hide_intent = !opens_main;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        let action = match choice {
+            Choice::Dismiss => return,
+            Choice::ShowHide if !opens_main => Action::HideWindow,
+            Choice::Main | Choice::Song | Choice::ShowHide => {
+                self.tray_song_actions_pending = matches!(choice, Choice::Song);
+                if self.tray_only_window {
+                    if !matches!(choice, Choice::ShowHide) {
+                        self.settings_dirty |= self.settings.winamp_window;
+                        self.settings.winamp_window = false;
+                    }
+                    return;
+                } else if self.settings.winamp_window {
+                    Action::ToggleWinampWindow
+                } else {
+                    Action::ShowWindow
+                }
+            }
+            Choice::PlayPause => Action::TogglePlay,
+            Choice::Next => Action::Next,
+            Choice::Previous => Action::Previous,
+            Choice::Quit => Action::Quit,
+        };
+        self.actions.push(action);
     }
 
     /// The Dock menu's playback items, read with or without a window.
@@ -6453,7 +6614,9 @@ impl App {
         if let Some(controls) = &mut self.media_controls {
             controls.update(state);
         }
+        #[cfg(not(windows))]
         let playing = self.now_playing().is_some_and(|now| now.playing);
+        #[cfg(not(windows))]
         if let Some(tray) = &mut self.tray
             && self.tray_playing != playing
         {
@@ -15324,6 +15487,11 @@ impl App {
                 }
             }
             Action::ShowWindow => {
+                #[cfg(windows)]
+                if self.tray_only_window {
+                    self.choose_tray_menu(crate::windows_tray::Choice::ShowHide, ctx);
+                    return;
+                }
                 if self.window_hidden {
                     // No window exists; the outer loop creates one.
                     self.wants_show = true;
@@ -15340,11 +15508,7 @@ impl App {
                 }
             }
             Action::HideWindow => {
-                if self
-                    .tray
-                    .as_ref()
-                    .is_some_and(fastframe_tray::Tray::is_shown)
-                {
+                if self.tray.as_ref().is_some_and(|tray| tray.is_shown()) {
                     self.hide_intent = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -16199,7 +16363,10 @@ impl App {
         self.handle_media_commands();
         self.sync_power(ctx);
         self.sync_motion(ctx);
+        #[cfg(not(windows))]
         self.handle_tray();
+        #[cfg(windows)]
+        self.handle_tray(ctx);
         #[cfg(target_os = "macos")]
         self.handle_dock_menu();
         #[cfg(target_os = "macos")]
@@ -16611,6 +16778,10 @@ impl App {
 
     /// Keeps the current track in the window and taskbar title (#94).
     fn sync_window_title(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        if self.tray_only_window {
+            return;
+        }
         let title = match self.now_playing().filter(|now| now.playing) {
             Some(now) if now.subtitle.is_empty() => format!("{} - Meowify", now.title),
             Some(now) => format!("{} - {}", now.subtitle, now.title),
@@ -30297,6 +30468,44 @@ mod tests {
         );
         app.local_ready = true;
         app
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tray_menu_dismissal_keeps_the_main_window_hidden() {
+        use crate::windows_tray::{Choice, Menu};
+        use fastframe_shell::{Closed, Resident};
+
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.window_gone();
+        app.tray_menu = Some(Menu::new(egui::pos2(100.0, 100.0)));
+        assert!(app.tray_menu_position().is_some());
+        app.attach_tray_menu(&ctx);
+        app.choose_tray_menu(Choice::Dismiss, &ctx);
+
+        assert!(matches!(Resident::closed(&app), Closed::Hide));
+        assert!(app.tray_menu_position().is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tray_song_actions_reopen_the_desktop_with_its_song_menu_pending() {
+        use crate::windows_tray::{Choice, Menu};
+        use fastframe_shell::{Closed, Resident};
+
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.window_gone();
+        app.settings.winamp_window = true;
+        app.tray_menu = Some(Menu::new(egui::pos2(100.0, 100.0)));
+        app.attach_tray_menu(&ctx);
+        app.choose_tray_menu(Choice::Song, &ctx);
+
+        assert!(matches!(Resident::closed(&app), Closed::Reopen));
+        assert!(app.tray_song_actions_pending);
+        assert!(!app.settings.winamp_window);
+        assert!(app.tray_menu_position().is_none());
     }
 
     /// Settings takes Spotifast out of the Dock only while its menu-bar

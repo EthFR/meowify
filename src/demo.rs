@@ -1915,6 +1915,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             }
             "small" => app.settings.skin_scale = Some(1),
             "windows-taskbar" => app.demo_windows_controls = true,
+            #[cfg(windows)]
+            "windows-tray-menu" => app.demo_tray_menu(),
             "start-in-tray" => {
                 app.autostart = Some(fastframe_autostart::State::On(
                     fastframe_autostart::Start::Hidden,

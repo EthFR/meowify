@@ -6288,6 +6288,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "tokio-tungstenite",
+ "tray-icon",
  "unicode-bidi",
  "urlencoding",
  "windows-native-keyring-store",

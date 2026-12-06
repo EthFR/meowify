@@ -74,4 +74,6 @@ pub mod util;
 pub mod vis;
 pub mod winamp;
 pub mod window;
+#[cfg(windows)]
+pub mod windows_tray;
 pub mod zeroconf;

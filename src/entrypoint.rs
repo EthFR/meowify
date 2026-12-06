@@ -55,7 +55,7 @@ struct Cli {
     /// Extra demo surfaces: a comma-separated list of `queue`, `playing-next`,
     /// `devices`, `sonos-idle`, `sonos-active`, `cast-idle`, `cast-connecting`, `phone-playing`,
     /// `shortcuts`, `create`, `light`, `system-light`, `system-dark`, `focus`, `update`, `personal-app`,
-    /// `windows-taskbar`, `start-in-tray`, `german`, `lyrics`, `lyrics-fullscreen`, `collection-loading`,
+    /// `windows-taskbar`, `windows-tray-menu`, `start-in-tray`, `german`, `lyrics`, `lyrics-fullscreen`, `collection-loading`,
     /// `shuffle-selected`, `shuffle-started`, `undated-mix`, `signed-out`, `connecting`, `library-list`,
     /// `library-list-narrow`, `library-list-wide`, `library-grid`, `library-grid-narrow`,
     /// `library-grid-wide`, `waiting-for-browser`, `sign-in-returning`, `sign-in-malformed`,
@@ -645,14 +645,15 @@ pub(crate) fn run() -> eframe::Result<()> {
     // saving the state, rather than ending the process where it stands.
     spotifast::terminate::listen(waker.clone());
     let shell = fastframe_shell::Shell::new(app, &waker).start_hidden(start_hidden);
-    // The menu-bar item answers only while AppKit's loop runs. Elsewhere
-    // nothing needs the main thread between headless ticks, so the shell
-    // sleeps until the waker wakes it.
+    // AppKit needs its own idle callback. On Windows the shell pumps the
+    // native messages for the tray alongside its normal headless wait.
     #[cfg(target_os = "macos")]
     let shell = shell.idle(fastframe_tray::idle);
     shell.run(|lease| {
         #[cfg(windows)]
         let creator_waker = waker.clone();
+        #[cfg(windows)]
+        let tray_position = lease.peek(app::App::tray_menu_position);
         #[cfg(feature = "demo")]
         let creator_shot = shot.clone();
         let mini = lease.peek(MiniWindow::wanted);
@@ -676,7 +677,21 @@ pub(crate) fn run() -> eframe::Result<()> {
         let options = native_options(false, mini, None, geometry);
         let options = profile_options(options, window_file.clone());
         #[cfg(windows)]
-        let glass = lease.peek(|app| app.settings.glass_backdrop && !app.settings.winamp_window);
+        let options = if let Some(position) = tray_position {
+            eframe::NativeOptions {
+                viewport: spotifast::windows_tray::viewport(position),
+                persist_window: false,
+                // Eframe restores from its default path when this is None,
+                // even with saving disabled.
+                persistence_path: Some(lease.peek(|app| app.dirs.cache.join("tray-window.ron"))),
+                ..options
+            }
+        } else {
+            options
+        };
+        #[cfg(windows)]
+        let glass = tray_position.is_none()
+            && lease.peek(|app| app.settings.glass_backdrop && !app.settings.winamp_window);
         #[cfg(windows)]
         let options = if glass {
             eframe::NativeOptions {
@@ -752,6 +767,13 @@ pub(crate) fn run() -> eframe::Result<()> {
                     spotifast::window::skip_x11_taskbar(handle.as_raw());
                 }
             }
+            #[cfg(windows)]
+            if tray_position.is_some() {
+                app.attach_tray_menu(&cc.egui_ctx);
+            } else {
+                app.attach(&cc.egui_ctx);
+            }
+            #[cfg(not(windows))]
             app.attach(&cc.egui_ctx);
             #[cfg(windows)]
             let thumbbar = {
@@ -774,6 +796,8 @@ pub(crate) fn run() -> eframe::Result<()> {
                 recovery_checked: false,
                 #[cfg(windows)]
                 thumbbar,
+                #[cfg(windows)]
+                tray_menu: tray_position.is_some(),
                 #[cfg(feature = "demo")]
                 shot: creator_shot.clone(),
                 #[cfg(feature = "demo")]
@@ -1363,6 +1387,8 @@ struct Shell {
     recovery_checked: bool,
     #[cfg(windows)]
     thumbbar: spotifast::thumbbar::ThumbBar,
+    #[cfg(windows)]
+    tray_menu: bool,
     /// A pending `--demo-shot` capture, if this is a screenshot run.
     #[cfg(feature = "demo")]
     shot: Option<Shot>,
@@ -1402,6 +1428,13 @@ impl Shell {
 
     /// One pass of the window's logic, run under the stall watch.
     fn run_logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if self.tray_menu {
+            self.app.background_frame(ctx);
+            #[cfg(feature = "demo")]
+            self.drive_shot(ctx);
+            return;
+        }
         // A window restored where no monitor shows it any more (a display
         // unplugged since) comes back onto one.
         if !std::mem::replace(&mut self.recovery_checked, true) {
@@ -1483,6 +1516,11 @@ impl Shell {
 
     fn draw(&mut self, ui: &mut egui::Ui) {
         let app = &mut *self.app;
+        #[cfg(windows)]
+        if self.tray_menu {
+            app.draw_tray_menu(ui);
+            return;
+        }
         app.frame_ui(ui);
         if let Some(receipt) = app.update_receipt.take() {
             std::thread::spawn(move || {
