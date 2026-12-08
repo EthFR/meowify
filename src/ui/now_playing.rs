@@ -202,7 +202,7 @@ pub(super) fn widget_label(
     gettext(
         locale,
         match widget {
-            NowPlayingWidget::Video => "Video in Spotify",
+            NowPlayingWidget::Video => "Video & Song DNA",
             NowPlayingWidget::Lyrics => "Lyrics preview",
             NowPlayingWidget::Artist => "Artist",
             NowPlayingWidget::Queue => "Next in queue",
@@ -375,12 +375,20 @@ fn draw_widget(
     let locale = app.locale;
     match widget {
         NowPlayingWidget::Video => {
+            if widget_button(
+                app,
+                ui,
+                Icon::ListVideo,
+                &gettext(locale, "Find music video / Song DNA"),
+            ) {
+                app.actions.push(Action::Open(Page::SpotifyVideos));
+            }
             if (now.uri.starts_with("spotify:track:") || now.uri.starts_with("spotify:episode:"))
                 && widget_button(
                     app,
                     ui,
                     Icon::ExternalLink,
-                    &gettext(locale, "Open video in Spotify"),
+                    &gettext(locale, "Open in Spotify"),
                 )
             {
                 app.actions.push(Action::OpenInSpotify(now.uri.clone()));

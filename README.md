@@ -233,3 +233,15 @@ Licensed under the [MIT License](LICENSE).
     <img alt="Spotifast GitHub stars over time" src="https://api.star-history.com/chart?repos=crmne/spotifast&amp;type=date">
   </picture>
 </a>
+
+### Music video discovery and Song DNA
+
+Open **Video & Song DNA** from the media selector or Now Playing details.
+Enter your own video query to search YouTube in a browser. Set the optional
+`MEOWIFY_YOUTUBE_API_KEY` environment variable before launching Meowify to
+enable candidate results in the client. Playback opens on YouTube; it is not
+synchronized with Spotify. Enter a ReccoBeats recording UUID for independently
+reported audio-feature estimates (no key required). Missing measurements are
+shown as unavailable. The monitor icon on the playing card shows or hides
+Now Playing details. See [DESIGN.md](DESIGN.md) for provider details and the
+remaining discovery roadmap.

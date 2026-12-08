@@ -4595,8 +4595,10 @@ mod tests {
         assert!(!app.now_playing_compact);
         click(&mut app, "Hide Now Playing");
         assert!(!app.show_now_playing_panel);
-        app.apply(Action::ToggleNowPlayingPanel, &ctx);
+        click(&mut app, "Show Now Playing card");
         assert!(app.show_now_playing_panel);
+        click(&mut app, "Hide Now Playing card");
+        assert!(!app.show_now_playing_panel);
         app.backend.shutdown();
     }
 
@@ -4611,7 +4613,7 @@ mod tests {
         let positions = |app: &mut App| {
             accessible_frame(&ctx, app, vec![]);
             let tree = accessible_frame(&ctx, app, vec![]);
-            ["Open video in Spotify", "Spotify Jam guide"].map(|label| {
+            ["Find music video / Song DNA", "Spotify Jam guide"].map(|label| {
                 tree.nodes
                     .iter()
                     .find(|(_, node)| node.label() == Some(label))
@@ -5275,8 +5277,8 @@ mod tests {
         for (current, next, page) in [
             ("Music", "Podcasts", Page::Podcasts),
             ("Podcasts", "Audiobooks", Page::Search),
-            ("Audiobooks", "Spotify Videos", Page::SpotifyVideos),
-            ("Spotify Videos", "Music", Page::Home),
+            ("Audiobooks", "Video & Song DNA", Page::SpotifyVideos),
+            ("Video & Song DNA", "Music", Page::Home),
         ] {
             accessible_frame(&ctx, &mut app, vec![]);
             let tree = accessible_frame(&ctx, &mut app, vec![]);

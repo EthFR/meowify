@@ -782,6 +782,14 @@ pub fn autostart() -> fastframe_autostart::Autostart {
 }
 
 pub enum Command {
+    SearchMusicVideos {
+        query: String,
+        serial: u64,
+    },
+    LookupSongDna {
+        id: String,
+        serial: u64,
+    },
     SearchLiveEvents {
         query: String,
         page: u32,
@@ -1099,6 +1107,14 @@ pub struct LyricsRequest {
 }
 
 pub enum Event {
+    MusicVideos {
+        serial: u64,
+        result: Result<Vec<crate::music_videos::VideoResult>, String>,
+    },
+    SongDna {
+        serial: u64,
+        result: Result<crate::song_dna::SongDna, String>,
+    },
     LiveEvents {
         serial: u64,
         result: Result<crate::live_events::EventPage, String>,
@@ -2872,6 +2888,29 @@ impl Worker {
                             ))
                         }
                     }
+                }
+                Command::SearchMusicVideos { query, serial } => {
+                    let http = self.http.clone();
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::spawn(async move {
+                        let result = crate::music_videos::search(&http, &query).await;
+                        let _ = events.send(Event::MusicVideos { serial, result });
+                        waker.wake();
+                    });
+                }
+                Command::LookupSongDna { id, serial } => {
+                    let http = self.http.clone();
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::spawn(async move {
+                        let result = match http.client() {
+                            Ok(client) => crate::song_dna::lookup(&client, &id).await,
+                            Err(error) => Err(error),
+                        };
+                        let _ = events.send(Event::SongDna { serial, result });
+                        waker.wake();
+                    });
                 }
                 Command::SearchLiveEvents {
                     query,

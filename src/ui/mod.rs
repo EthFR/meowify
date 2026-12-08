@@ -568,7 +568,7 @@ fn media_title(app: &mut App, ui: &mut egui::Ui, current: MediaSection, font_siz
         ),
         (
             MediaSection::SpotifyVideos,
-            gettext(app.locale, "Spotify Videos"),
+            gettext(app.locale, "Video & Song DNA"),
             Page::SpotifyVideos,
         ),
     ];
@@ -617,25 +617,195 @@ fn media_title(app: &mut App, ui: &mut egui::Ui, current: MediaSection, font_siz
 
 fn spotify_videos(app: &mut App, ui: &mut egui::Ui) {
     use crate::i18n::gettext;
+    use crate::model::Loadable;
     use crate::theme::Icon;
 
+    let palette = app.palette;
+    let locale = app.locale;
+    theme::text(
+        ui,
+        gettext(locale, "Music videos"),
+        theme::bold(24.0),
+        palette.text,
+    );
     theme::subtle(
         ui,
-        &app.palette,
-        &gettext(app.locale, "Watch music videos in Spotify."),
+        &palette,
+        &gettext(
+            locale,
+            "Search independently and watch in your browser. Spotify playback is not synchronized.",
+        ),
     );
-    if theme::soft_button(
+    ui.add_space(8.0);
+    ui.add(
+        egui::TextEdit::singleline(&mut app.video_query)
+            .hint_text(gettext(locale, "Enter a song and artist")),
+    );
+    let query = app.video_query.trim().to_owned();
+    ui.horizontal_wrapped(|ui| {
+        if let Some(url) = crate::music_videos::search_url(&query)
+            && theme::soft_button(
+                ui,
+                &palette,
+                Some(Icon::ExternalLink),
+                &gettext(locale, "Search on YouTube"),
+                false,
+            )
+            .clicked()
+        {
+            app.actions.push(Action::OpenUrl(url));
+        }
+        if crate::music_videos::configured()
+            && !app.video_results.is_loading()
+            && crate::music_videos::search_url(&query).is_some()
+            && theme::soft_button(
+                ui,
+                &palette,
+                Some(Icon::Search),
+                &gettext(locale, "Find videos"),
+                false,
+            )
+            .clicked()
+        {
+            app.actions.push(Action::SearchMusicVideos(query));
+        }
+    });
+    if !crate::music_videos::configured() {
+        theme::subtle(
+            ui,
+            &palette,
+            "Set MEOWIFY_YOUTUBE_API_KEY to enable video results inside Meowify.",
+        );
+    }
+    match &app.video_results {
+        Loadable::Loading => {
+            ui.spinner();
+        }
+        Loadable::Failed(error) => {
+            theme::subtle(ui, &palette, error);
+        }
+        Loadable::Loaded(results) => {
+            theme::subtle(
+                ui,
+                &palette,
+                "Candidates from the last submitted search (unverified).",
+            );
+            if results.is_empty() {
+                theme::subtle(ui, &palette, "No video candidates found.");
+            }
+            for video in results {
+                ui.separator();
+                theme::text(ui, video.title.as_str(), theme::medium(16.0), palette.text);
+                theme::subtle(ui, &palette, &video.channel);
+                if theme::soft_button(
+                    ui,
+                    &palette,
+                    Some(Icon::ExternalLink),
+                    &gettext(locale, "Watch on YouTube"),
+                    false,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::OpenUrl(video.watch_url.clone()));
+                }
+            }
+        }
+        Loadable::NotLoaded => {}
+    }
+    ui.add_space(20.0);
+    ui.separator();
+    theme::text(ui, "Song DNA", theme::bold(24.0), palette.text);
+    theme::subtle(
         ui,
-        &app.palette,
-        Some(Icon::ExternalLink),
-        &gettext(app.locale, "Open in Spotify"),
-        false,
-    )
-    .clicked()
-    {
-        app.actions.push(Action::OpenUrl(
-            "https://open.spotify.com/search/music%20videos".into(),
-        ));
+        &palette,
+        "Audio feature estimates from ReccoBeats. Enter a ReccoBeats recording UUID; missing measurements are not estimated.",
+    );
+    ui.add(egui::TextEdit::singleline(&mut app.dna_query).hint_text("ReccoBeats recording UUID"));
+    ui.horizontal_wrapped(|ui| {
+        if crate::song_dna::is_recording_id(app.dna_query.trim())
+            && !app.dna_result.is_loading()
+            && theme::soft_button(
+                ui,
+                &palette,
+                Some(Icon::AudioLines),
+                "Look up Song DNA",
+                false,
+            )
+            .clicked()
+        {
+            app.actions
+                .push(Action::LookupSongDna(app.dna_query.trim().to_owned()));
+        }
+        if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), "ReccoBeats", false).clicked()
+        {
+            app.actions
+                .push(Action::OpenUrl("https://reccobeats.com/".into()));
+        }
+    });
+    match &app.dna_result {
+        Loadable::Loading => {
+            ui.spinner();
+        }
+        Loadable::Failed(error) => {
+            theme::subtle(ui, &palette, error);
+        }
+        Loadable::Loaded(dna) => {
+            theme::subtle(
+                ui,
+                &palette,
+                &format!(
+                    "{} recording: {}",
+                    crate::song_dna::SOURCE,
+                    dna.recording_id
+                ),
+            );
+            for (label, value) in [
+                ("Acousticness", dna.acousticness),
+                ("Danceability", dna.danceability),
+                ("Energy", dna.energy),
+                ("Instrumentalness", dna.instrumentalness),
+                ("Liveness", dna.liveness),
+                ("Speechiness", dna.speechiness),
+                ("Valence", dna.valence),
+            ] {
+                ui.horizontal(|ui| {
+                    theme::text(ui, label, theme::regular(13.0), palette.text);
+                    if let Some(value) = value {
+                        ui.add(
+                            egui::ProgressBar::new(value)
+                                .desired_width(100.0)
+                                .show_percentage(),
+                        );
+                    } else {
+                        theme::subtle(ui, &palette, "Unavailable");
+                    }
+                });
+            }
+            let notes = [
+                "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
+            ];
+            let key = dna
+                .key
+                .and_then(|key| notes.get(key as usize).copied())
+                .unwrap_or("Unavailable");
+            let mode = match dna.mode {
+                Some(0) => "Minor",
+                Some(1) => "Major",
+                _ => "Unavailable",
+            };
+            theme::subtle(ui, &palette, &format!("Key: {key} · Mode: {mode}"));
+            for (label, value) in [("Tempo (BPM)", dna.tempo), ("Loudness (dB)", dna.loudness)] {
+                theme::subtle(
+                    ui,
+                    &palette,
+                    &format!(
+                        "{label}: {}",
+                        value.map_or_else(|| "Unavailable".into(), |value| format!("{value:.1}"))
+                    ),
+                );
+            }
+        }
+        Loadable::NotLoaded => {}
     }
 }
 

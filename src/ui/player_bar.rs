@@ -533,9 +533,49 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             app.actions.push(Action::SettingsChanged);
         }
     }
+    // Keep a dedicated toggle on the playing card even when right-side
+    // controls are hidden at narrow window sizes.
+    let card_toggle = !local && region.width() >= 200.0;
+    let toggle_width = if card_toggle { 32.0 } else { 0.0 };
+    if card_toggle {
+        let rect = Rect::from_center_size(pos2(region.right() - 16.0, cy), Vec2::splat(30.0));
+        let mut toggle_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+        );
+        let active = app.show_now_playing_panel
+            && !app.show_queue_panel
+            && !app.show_lyrics_panel
+            && !app.show_friends_panel
+            && app.mix_panel.is_none();
+        if theme::icon_button(
+            &mut toggle_ui,
+            Icon::Monitor,
+            17.0,
+            if active {
+                palette.accent
+            } else {
+                palette.secondary
+            },
+            palette.text,
+            &gettext(
+                app.locale,
+                if active {
+                    "Hide Now Playing card"
+                } else {
+                    "Show Now Playing card"
+                },
+            ),
+        )
+        .clicked()
+        {
+            app.actions.push(Action::ToggleNowPlayingPanel);
+        }
+    }
     let heart_width = if now.is_episode { 0.0 } else { 42.0 };
     let text_left = cover_rect.right() + 12.0;
-    let text_width = (region.right() - text_left - heart_width).max(40.0);
+    let text_width = (region.right() - text_left - heart_width - toggle_width).max(40.0);
     let displayed_text_width: f32 = {
         let title =
             ui.painter()
@@ -655,7 +695,8 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         };
         // Sit the heart just past the actual text, not at the region's far
         // edge, so it stays visually attached to the title.
-        let heart_x = (text_left + displayed_text_width + 21.0).min(region.right() - 21.0);
+        let heart_x =
+            (text_left + displayed_text_width + 21.0).min(region.right() - 21.0 - toggle_width);
         let heart_rect = Rect::from_center_size(pos2(heart_x, cy), Vec2::splat(30.0));
         let mut heart_ui = ui.new_child(
             UiBuilder::new()
@@ -1323,25 +1364,6 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         .clicked()
     {
         app.actions.push(Action::ToggleMiniPlayer);
-    }
-    let left = ui.min_rect().left() - EXTRA_CONTROL_WIDTH;
-    if now.is_some()
-        && left - transport_right >= TRANSPORT_GAP
-        && theme::icon_button(
-            ui,
-            Icon::Monitor,
-            18.0,
-            if super::now_playing::visible(app) {
-                palette.accent
-            } else {
-                palette.secondary
-            },
-            palette.text,
-            &gettext(app.locale, "Now Playing panel"),
-        )
-        .clicked()
-    {
-        app.actions.push(Action::ToggleNowPlayingPanel);
     }
     if ui.min_rect().left() - 2.0 * EXTRA_CONTROL_WIDTH - transport_right >= TRANSPORT_GAP {
         let sleep = theme::icon_button(

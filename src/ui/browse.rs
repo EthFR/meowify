@@ -118,7 +118,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             topic_search("workout", SearchFilter::Playlists),
         ),
         (
-            gettext(locale, "Spotify Videos"),
+            gettext(locale, "Video & Song DNA"),
             Icon::ListVideo,
             [79, 147, 190],
             Action::Open(Page::SpotifyVideos),

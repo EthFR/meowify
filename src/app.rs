@@ -664,6 +664,12 @@ pub struct App {
     pub queue_tab: QueueTab,
     pub search: SearchState,
     pub live_events: crate::live_events::State,
+    pub(crate) video_query: String,
+    pub(crate) video_serial: u64,
+    pub(crate) video_results: Loadable<Vec<crate::music_videos::VideoResult>>,
+    pub(crate) dna_query: String,
+    pub(crate) dna_serial: u64,
+    pub(crate) dna_result: Loadable<crate::song_dna::SongDna>,
     pub playlist_pages: HashMap<String, PlaylistPage>,
     /// One checkpoint snapshot at a time, including pages evicted while it writes.
     playlist_cache_write_in_flight: bool,
@@ -1515,6 +1521,12 @@ impl App {
                 .unwrap_or_default(),
             search: SearchState::default(),
             live_events: crate::live_events::State::default(),
+            video_query: String::new(),
+            video_serial: 0,
+            video_results: Loadable::NotLoaded,
+            dna_query: String::new(),
+            dna_serial: 0,
+            dna_result: Loadable::NotLoaded,
             playlist_pages: HashMap::new(),
             playlist_cache_write_in_flight: false,
             load_generation: 0,
@@ -3150,6 +3162,16 @@ impl App {
                 continue;
             }
             match event {
+                Event::MusicVideos { serial, result } => {
+                    if serial == self.video_serial {
+                        self.video_results = Loadable::from_result(result);
+                    }
+                }
+                Event::SongDna { serial, result } => {
+                    if serial == self.dna_serial {
+                        self.dna_result = Loadable::from_result(result);
+                    }
+                }
                 Event::LiveEvents { serial, result } => {
                     if serial == self.live_events.serial {
                         self.live_events.results = Loadable::from_result(result);
@@ -13826,6 +13848,26 @@ impl App {
             self.supersede_play_search();
         }
         match action {
+            Action::SearchMusicVideos(query) => {
+                if !self.offline && !self.settings.local_library_mode {
+                    self.video_serial = self.video_serial.wrapping_add(1);
+                    self.video_results = Loadable::Loading;
+                    self.backend.send(Command::SearchMusicVideos {
+                        query,
+                        serial: self.video_serial,
+                    });
+                }
+            }
+            Action::LookupSongDna(id) => {
+                if !self.offline && !self.settings.local_library_mode {
+                    self.dna_serial = self.dna_serial.wrapping_add(1);
+                    self.dna_result = Loadable::Loading;
+                    self.backend.send(Command::LookupSongDna {
+                        id,
+                        serial: self.dna_serial,
+                    });
+                }
+            }
             Action::SearchLiveEvents {
                 query,
                 page,
@@ -14944,6 +14986,12 @@ impl App {
             Action::SignOut => {
                 self.backend.send(Command::SignOut);
                 self.show_friends_panel = false;
+                self.video_serial = self.video_serial.wrapping_add(1);
+                self.dna_serial = self.dna_serial.wrapping_add(1);
+                self.video_query.clear();
+                self.dna_query.clear();
+                self.video_results = Loadable::NotLoaded;
+                self.dna_result = Loadable::NotLoaded;
                 self.history = vec![Page::Home];
                 self.history_index = 0;
             }
@@ -22536,6 +22584,39 @@ mod tests {
             result: result(),
         }]);
         assert!(app.live_events.results.get().is_some());
+    }
+
+    #[test]
+    fn stale_video_and_dna_responses_do_not_replace_current_requests() {
+        let mut app = headless_app();
+        app.video_serial = 2;
+        app.dna_serial = 2;
+        app.video_results = Loadable::Loading;
+        app.dna_result = Loadable::Loading;
+        app.handle_backend_events(vec![
+            Event::MusicVideos {
+                serial: 1,
+                result: Ok(Vec::new()),
+            },
+            Event::SongDna {
+                serial: 1,
+                result: Err("old failure".into()),
+            },
+        ]);
+        assert!(app.video_results.is_loading());
+        assert!(app.dna_result.is_loading());
+        app.handle_backend_events(vec![
+            Event::MusicVideos {
+                serial: 2,
+                result: Ok(Vec::new()),
+            },
+            Event::SongDna {
+                serial: 2,
+                result: Err("new failure".into()),
+            },
+        ]);
+        assert!(app.video_results.get().is_some());
+        assert!(matches!(app.dna_result, Loadable::Failed(ref error) if error == "new failure"));
     }
 
     /// Next moves the queue head to the playing row immediately.
