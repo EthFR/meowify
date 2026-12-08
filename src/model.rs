@@ -124,6 +124,8 @@ pub enum Page {
     /// The songs of the latest releases from followed artists.
     NewReleases,
     Search,
+    Browse,
+    MadeForYou,
     LikedSongs,
     Albums,
     Artists,
@@ -154,6 +156,8 @@ impl Page {
             Page::TopSongs => "top-songs".into(),
             Page::NewReleases => "new-releases".into(),
             Page::Search => "search".into(),
+            Page::Browse => "browse".into(),
+            Page::MadeForYou => "made-for-you".into(),
             Page::LikedSongs => "liked".into(),
             Page::Albums => "albums".into(),
             Page::Artists => "artists".into(),
@@ -180,6 +184,8 @@ impl Page {
             "top-songs" => Page::TopSongs,
             "new-releases" => Page::NewReleases,
             "search" => Page::Search,
+            "browse" => Page::Browse,
+            "made-for-you" => Page::MadeForYou,
             "liked" => Page::LikedSongs,
             "albums" => Page::Albums,
             "artists" => Page::Artists,
@@ -1441,6 +1447,10 @@ pub enum Action {
     },
     OpenInSpotify(String),
     Search(String),
+    BrowseSearch {
+        query: String,
+        filter: SearchFilter,
+    },
     /// The search field was emptied or its selection typed over, so the
     /// next query starts a new run of typing.
     EndSearchRun,

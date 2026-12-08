@@ -4637,3 +4637,24 @@ msgstr "无损"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "减少歌词动画"
+
+msgid "Browse all"
+msgstr "浏览全部"
+
+msgid "Genres"
+msgstr "流派"
+
+msgid "Find a genre"
+msgstr "查找流派"
+
+msgid "Search for this genre"
+msgstr "搜索此流派"
+
+msgid "No mixes available yet."
+msgstr "暂无可用的混合歌单。"
+
+msgid "Live Events"
+msgstr "现场活动"
+
+msgid "Fitness"
+msgstr "健身"

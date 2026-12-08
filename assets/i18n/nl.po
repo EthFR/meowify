@@ -4854,3 +4854,24 @@ msgstr "Verliesvrij"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Songtekstbeweging verminderen"
+
+msgid "Browse all"
+msgstr "Alles ontdekken"
+
+msgid "Genres"
+msgstr "Genres"
+
+msgid "Find a genre"
+msgstr "Zoek een genre"
+
+msgid "Search for this genre"
+msgstr "Zoek naar dit genre"
+
+msgid "No mixes available yet."
+msgstr "Er zijn nog geen mixes beschikbaar."
+
+msgid "Live Events"
+msgstr "Live-evenementen"
+
+msgid "Fitness"
+msgstr "Fitness"

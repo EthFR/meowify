@@ -4828,3 +4828,24 @@ msgstr "Kayıpsız"
 #~ msgid "Spotify does not let apps remove one queued song."
 #~ msgstr ""
 #~ "Spotify uygulamaların sıradan tek bir şarkıyı kaldırmasına izin vermiyor."
+
+msgid "Browse all"
+msgstr "Tümüne göz at"
+
+msgid "Genres"
+msgstr "Türler"
+
+msgid "Find a genre"
+msgstr "Bir tür bul"
+
+msgid "Search for this genre"
+msgstr "Bu türü ara"
+
+msgid "No mixes available yet."
+msgstr "Henüz kullanılabilir miks yok."
+
+msgid "Live Events"
+msgstr "Canlı Etkinlikler"
+
+msgid "Fitness"
+msgstr "Fitness"

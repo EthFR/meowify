@@ -4873,3 +4873,24 @@ msgstr "Без втрат"
 
 #~ msgid "Spotify does not let apps remove one queued song."
 #~ msgstr "Spotify не дозволяє застосункам видаляти з черги окрему пісню."
+
+msgid "Browse all"
+msgstr "Переглянути все"
+
+msgid "Genres"
+msgstr "Жанри"
+
+msgid "Find a genre"
+msgstr "Знайти жанр"
+
+msgid "Search for this genre"
+msgstr "Шукати музику цього жанру"
+
+msgid "No mixes available yet."
+msgstr "Мікси поки недоступні."
+
+msgid "Live Events"
+msgstr "Живі події"
+
+msgid "Fitness"
+msgstr "Фітнес"

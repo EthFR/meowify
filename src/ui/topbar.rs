@@ -33,6 +33,7 @@ const SEARCH_FLOOR: f32 = 130.0;
 // After the badges collapse, a right panel can leave less than 130 points.
 // Keep the original 80-point minimum inside the page's own toolbar.
 const SEARCH_MIN: f32 = 80.0;
+const BROWSE_WIDTH: f32 = ICON_BUTTON_SIZE + ITEM_SPACING;
 /// Everything at the right end whose width never changes: the page padding,
 /// the avatar, the gap the account menu leaves, the three icon buttons, and
 /// the spacing between them. The cursor stops at the left edge of the last
@@ -64,6 +65,7 @@ pub fn least_width(ctx: &egui::Context) -> f32 {
 
 fn least_width_after(lead: f32) -> f32 {
     lead + SEARCH_MIN
+        + BROWSE_WIDTH
         + RIGHT_CONTROLS_WIDTH
         + SPINNER_SIZE
         + ITEM_SPACING
@@ -332,7 +334,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 badge_width(device_galley.as_ref(), DEVICE_BADGE_PADDING, labels)
                     + badge_width(update_galley.as_ref(), UPDATE_BADGE_PADDING, labels)
             };
-            let controls = RIGHT_CONTROLS_WIDTH
+            let controls = RIGHT_CONTROLS_WIDTH + if local { 0.0 } else { BROWSE_WIDTH }
                 - if !app.visualizers_available() {
                     ICON_BUTTON_SIZE + ITEM_SPACING
                 } else {
@@ -642,7 +644,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // Fit the field to the controls' measured position. Their
             // anchors can move on every frame while a side panel slides.
             let controls_left = badge_left.min(controls_ui.min_rect().left());
-            let room = (controls_left - remaining.left() - ITEM_SPACING).max(0.0);
+            let browse_width = if local { 0.0 } else { BROWSE_WIDTH };
+            let room = (controls_left - remaining.left() - ITEM_SPACING - browse_width).max(0.0);
             let search_width = fit.search.min(room);
             if local {
                 let id = egui::Id::new("local-global-search");
@@ -725,6 +728,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                 response.surrender_focus();
+            }
+            let active = matches!(app.page(), Page::Browse);
+            if theme::icon_button(
+                ui,
+                Icon::LayoutGrid,
+                ICON_BUTTON_ICON,
+                if active {
+                    palette.accent
+                } else {
+                    palette.secondary
+                },
+                palette.text,
+                &gettext(locale, "Browse all"),
+            )
+            .clicked()
+            {
+                response.surrender_focus();
+                app.actions.push(Action::Open(Page::Browse));
             }
         },
     );
@@ -812,7 +833,7 @@ mod topbar_fit_tests {
     fn the_least_width_holds_every_control_beside_the_field() {
         let lead = LEAD_GUESS;
         let room = least_width_after(lead) - lead;
-        let controls = RIGHT_CONTROLS_WIDTH + SPINNER_SIZE + ITEM_SPACING;
+        let controls = RIGHT_CONTROLS_WIDTH + BROWSE_WIDTH + SPINNER_SIZE + ITEM_SPACING;
         let fit = topbar_fit(room, controls, DEVICE + UPDATE, CHIP * 2.0);
         assert!(!fit.labels);
         assert_eq!(fit.search, SEARCH_MIN);

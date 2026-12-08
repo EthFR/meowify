@@ -4860,3 +4860,24 @@ msgstr "Sem perdas"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Reduzir movimento da letra"
+
+msgid "Browse all"
+msgstr "Explorar tudo"
+
+msgid "Genres"
+msgstr "Géneros"
+
+msgid "Find a genre"
+msgstr "Encontrar um género"
+
+msgid "Search for this genre"
+msgstr "Pesquisar este género"
+
+msgid "No mixes available yet."
+msgstr "Ainda não há mixes disponíveis."
+
+msgid "Live Events"
+msgstr "Eventos ao vivo"
+
+msgid "Fitness"
+msgstr "Fitness"

@@ -4541,6 +4541,37 @@ mod tests {
     }
 
     #[test]
+    fn browse_opens_from_search_and_a_genre_runs_a_filtered_search() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+
+        let (ctx, mut app) = accessible_app("browse-catalogue");
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let browse = accessible_node(&tree, "Browse all", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(browse, AccessibleAction::Click, None)],
+        );
+        assert_eq!(*app.page(), Page::Browse);
+
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let genre = accessible_node(&tree, "Acoustic", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(genre, AccessibleAction::Click, None)],
+        );
+        assert_eq!(*app.page(), Page::Search);
+        assert_eq!(app.search.filter, crate::model::SearchFilter::Songs);
+        assert_eq!(app.search.committed, "genre:\"acoustic\"");
+        assert!(app.can_go_back());
+        app.apply(crate::model::Action::Back, &ctx);
+        assert_eq!(*app.page(), Page::Browse);
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn now_playing_panel_can_minimize_hide_and_reopen() {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("now-playing-panel");

@@ -4823,3 +4823,24 @@ msgstr "ロスレス"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "歌詞の動きを減らす"
+
+msgid "Browse all"
+msgstr "すべてを見る"
+
+msgid "Genres"
+msgstr "ジャンル"
+
+msgid "Find a genre"
+msgstr "ジャンルを探す"
+
+msgid "Search for this genre"
+msgstr "このジャンルを検索"
+
+msgid "No mixes available yet."
+msgstr "利用できるミックスはまだありません。"
+
+msgid "Live Events"
+msgstr "ライブイベント"
+
+msgid "Fitness"
+msgstr "フィットネス"

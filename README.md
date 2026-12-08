@@ -127,6 +127,7 @@ your authorized Spotify Web API access to match songs and create the playlist.
 Open an editable playlist
 to add songs by search or Spotify track link. The player bar also has a **Compact lyrics** card.
 Hover over either track arrow to preview the next song in the queue.
+The **Browse all** button next to Search opens media sections and a searchable genre list.
 Press Shuffle twice for **Smart Shuffle**, or select it from a playlist's
 **Mix** panel. The panel previews volume fades and saves transition settings
 for the built-in player.

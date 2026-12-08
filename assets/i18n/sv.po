@@ -4812,3 +4812,24 @@ msgstr "Förlustfri"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Minska låttextrörelse"
+
+msgid "Browse all"
+msgstr "Bläddra bland allt"
+
+msgid "Genres"
+msgstr "Genrer"
+
+msgid "Find a genre"
+msgstr "Hitta en genre"
+
+msgid "Search for this genre"
+msgstr "Sök efter den här genren"
+
+msgid "No mixes available yet."
+msgstr "Inga mixar är tillgängliga än."
+
+msgid "Live Events"
+msgstr "Liveevenemang"
+
+msgid "Fitness"
+msgstr "Träning"

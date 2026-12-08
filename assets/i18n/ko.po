@@ -4740,3 +4740,24 @@ msgstr "무손실"
 
 #~ msgid "PulseAudio also covers PipeWire. Rodio talks to ALSA directly."
 #~ msgstr "PulseAudio는 PipeWire도 지원합니다. Rodio는 ALSA와 직접 통신합니다."
+
+msgid "Browse all"
+msgstr "모두 둘러보기"
+
+msgid "Genres"
+msgstr "장르"
+
+msgid "Find a genre"
+msgstr "장르 찾기"
+
+msgid "Search for this genre"
+msgstr "이 장르 검색"
+
+msgid "No mixes available yet."
+msgstr "아직 이용할 수 있는 믹스가 없습니다."
+
+msgid "Live Events"
+msgstr "라이브 이벤트"
+
+msgid "Fitness"
+msgstr "피트니스"

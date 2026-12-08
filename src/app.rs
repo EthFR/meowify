@@ -3989,7 +3989,12 @@ impl App {
                     self.load_new_release_page(true);
                 }
             }
-            Page::Search => {}
+            Page::Search | Page::Browse => {}
+            Page::MadeForYou => {
+                if !self.home.made_for_you_loading && self.home.made_for_you.get().is_none() {
+                    self.load_made_for_you(true);
+                }
+            }
             Page::LikedSongs => {
                 if !self.liked_songs.cache_checked {
                     self.ensure_liked_songs();
@@ -7128,7 +7133,15 @@ impl App {
                     self.load_new_release_page(false);
                 }
             }
-            Page::Search => {}
+            Page::Search | Page::Browse => {}
+            Page::MadeForYou => {
+                if self.network_reachable
+                    && !self.home.made_for_you_loading
+                    && self.home.made_for_you.get().is_none()
+                {
+                    self.load_made_for_you(false);
+                }
+            }
             Page::LikedSongs => self.ensure_liked_songs(),
             Page::Song(id) => {
                 if self.network_reachable
@@ -14791,6 +14804,14 @@ impl App {
                     self.search.edit_run += 1;
                     self.run_search(query.trim().to_string());
                 }
+            }
+            Action::BrowseSearch { query, filter } => {
+                self.search.filter = filter;
+                self.search.query = query.clone();
+                self.search.typed_at = None;
+                self.search.edit_run += 1;
+                self.open(Page::Search);
+                self.run_search(query);
             }
             Action::EndSearchRun => self.search.edit_run += 1,
             Action::ForgetSearch(query) => {

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 pub mod artist;
+mod browse;
 pub mod collection;
 pub(crate) mod devices;
 mod dialogs;
@@ -404,7 +405,12 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             };
             let overview = matches!(
                 page,
-                Page::Home | Page::Search | Page::Settings | Page::Queue
+                Page::Home
+                    | Page::Search
+                    | Page::Browse
+                    | Page::MadeForYou
+                    | Page::Settings
+                    | Page::Queue
             );
             // The wash belongs to the page's hero, so it scrolls away with
             // it. The page's offset is known once it has been laid out, so
@@ -480,6 +486,8 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                             Page::TopSongs => collection::top_songs(app, ui),
                             Page::NewReleases => new_releases::page(app, ui),
                             Page::Search => search::show(app, ui),
+                            Page::Browse => browse::show(app, ui),
+                            Page::MadeForYou => home::made_for_you_page(app, ui),
                             Page::SpotifyVideos => spotify_videos(app, ui),
                             Page::PrivateMusic => local_library::show(app, ui),
                             Page::LikedSongs => collection::liked(app, ui),

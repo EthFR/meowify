@@ -327,6 +327,7 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
 /// Renders session Home cards or approximate fallback cards in the same shelf.
 fn made_for_you(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    let retry = app.page().clone();
     let (playlists, loading, failure) = match &app.home.made_for_you {
         Loadable::Loaded(playlists) => (playlists.clone(), false, None),
         Loadable::Loading | Loadable::NotLoaded => (Vec::new(), true, None),
@@ -346,11 +347,25 @@ fn made_for_you(app: &mut App, ui: &mut egui::Ui) {
             } else if playlists.is_empty()
                 && let Some(message) = &failure
             {
-                widgets::error_row(ui, app, message, Some(Page::Home));
+                widgets::error_row(ui, app, message, Some(retry));
             }
             playlist_cards(app, ui, "home-made_for_you-menu", &playlists);
         },
     );
+}
+
+pub(super) fn made_for_you_page(app: &mut App, ui: &mut egui::Ui) {
+    if app.home.made_for_you.get().is_some_and(Vec::is_empty) {
+        widgets::empty_state(
+            ui,
+            &app.palette,
+            Icon::Sparkles,
+            &gettext(app.locale, "Made for you"),
+            &gettext(app.locale, "No mixes available yet."),
+        );
+    } else {
+        made_for_you(app, ui);
+    }
 }
 
 fn top_mixes(app: &mut App, ui: &mut egui::Ui) {

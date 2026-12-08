@@ -4905,3 +4905,24 @@ msgstr "Sans perte"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Réduire les animations des paroles"
+
+msgid "Browse all"
+msgstr "Tout parcourir"
+
+msgid "Genres"
+msgstr "Genres"
+
+msgid "Find a genre"
+msgstr "Trouver un genre"
+
+msgid "Search for this genre"
+msgstr "Rechercher ce genre"
+
+msgid "No mixes available yet."
+msgstr "Aucun mix disponible pour le moment."
+
+msgid "Live Events"
+msgstr "Événements en direct"
+
+msgid "Fitness"
+msgstr "Entraînement"

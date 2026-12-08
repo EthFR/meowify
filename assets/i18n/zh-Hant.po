@@ -4647,3 +4647,24 @@ msgstr "無損"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "減少歌詞動畫"
+
+msgid "Browse all"
+msgstr "瀏覽全部"
+
+msgid "Genres"
+msgstr "曲風"
+
+msgid "Find a genre"
+msgstr "尋找曲風"
+
+msgid "Search for this genre"
+msgstr "搜尋此曲風"
+
+msgid "No mixes available yet."
+msgstr "目前沒有可用的混音歌單。"
+
+msgid "Live Events"
+msgstr "現場活動"
+
+msgid "Fitness"
+msgstr "健身"

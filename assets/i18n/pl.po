@@ -4875,3 +4875,24 @@ msgstr "Bezstratna"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Ogranicz animacje tekstu"
+
+msgid "Browse all"
+msgstr "Przeglądaj wszystko"
+
+msgid "Genres"
+msgstr "Gatunki"
+
+msgid "Find a genre"
+msgstr "Znajdź gatunek"
+
+msgid "Search for this genre"
+msgstr "Wyszukaj ten gatunek"
+
+msgid "No mixes available yet."
+msgstr "Nie ma jeszcze dostępnych miksów."
+
+msgid "Live Events"
+msgstr "Wydarzenia na żywo"
+
+msgid "Fitness"
+msgstr "Fitness"

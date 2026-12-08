@@ -201,6 +201,11 @@ its title, artist, and cover when available. The preview is available in the
 player bar, Mini player, and Winamp controls, including the playlist controls.
 The macOS notch and Windows taskbar use their system tooltips for the preview.
 
+Use **Browse all** beside Search to open Music, Podcasts, Audiobooks, Made for
+you, and other categories. Choose a genre to see songs from the Spotify
+catalogue, or type a genre name to search beyond the built-in list. **Live
+Events** opens Spotify in your browser, and audiobook results open in Spotify.
+
 Choose **Mini player** in the playback bar or its options menu to open an
 always-on-top window with the current cover, playback controls, and progress.
 Hover over the artwork to reveal playback, Shuffle, Repeat, and the seek bar.

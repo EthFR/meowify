@@ -16,6 +16,7 @@ src/model.rs
 src/settings.rs
 src/theme.rs
 src/ui/artist.rs
+src/ui/browse.rs
 src/ui/collection.rs
 src/ui/devices.rs
 src/ui/dialogs.rs

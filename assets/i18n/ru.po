@@ -4869,3 +4869,24 @@ msgstr "Без потерь"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Уменьшить анимацию текста"
+
+msgid "Browse all"
+msgstr "Смотреть всё"
+
+msgid "Genres"
+msgstr "Жанры"
+
+msgid "Find a genre"
+msgstr "Найти жанр"
+
+msgid "Search for this genre"
+msgstr "Найти музыку этого жанра"
+
+msgid "No mixes available yet."
+msgstr "Миксы пока недоступны."
+
+msgid "Live Events"
+msgstr "Концерты и события"
+
+msgid "Fitness"
+msgstr "Фитнес"

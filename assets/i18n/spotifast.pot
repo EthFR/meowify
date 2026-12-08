@@ -4151,3 +4151,24 @@ msgstr ""
 #: src/ui/soloist.rs:1006
 msgid "Lossless"
 msgstr ""
+
+msgid "Browse all"
+msgstr ""
+
+msgid "Genres"
+msgstr ""
+
+msgid "Find a genre"
+msgstr ""
+
+msgid "Search for this genre"
+msgstr ""
+
+msgid "No mixes available yet."
+msgstr ""
+
+msgid "Live Events"
+msgstr ""
+
+msgid "Fitness"
+msgstr ""
