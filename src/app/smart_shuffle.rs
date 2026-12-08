@@ -121,6 +121,21 @@ impl App {
         if !self.smart_shuffle_can_suggest(now) || self.smart_shuffle.requested.is_some() {
             return;
         }
+        if self.settings.smart_shuffle_v2
+            && self.smart_shuffle.search.is_none()
+            && self.smart_shuffle.searched.as_deref() != Some(now.uri.as_str())
+            && now.uri.starts_with("spotify:track:")
+        {
+            self.load_generation = self.load_generation.wrapping_add(1);
+            let serial = self.load_generation;
+            self.smart_shuffle.search = Some(serial);
+            self.smart_shuffle.searched = Some(now.uri.clone());
+            self.backend.api(ApiRequest::SmartShuffleDiscovery {
+                serial,
+                seed: now.uri.clone(),
+            });
+            return;
+        }
         let favorite = self.smart_shuffle_favorite(now);
         if !now.local {
             if let Some(artist) = favorite
@@ -259,6 +274,18 @@ impl App {
         self.backend
             .api(ApiRequest::SmartShuffleTracks { serial, artist });
         true
+    }
+
+    pub(super) fn smart_shuffle_discovery_ready(&mut self, serial: u64, tracks: Vec<Track>) {
+        if self.smart_shuffle.search != Some(serial) {
+            return;
+        }
+        if !self.settings.smart_shuffle_v2 {
+            self.smart_shuffle.search = None;
+            self.smart_shuffle_top_tracks_ready();
+            return;
+        }
+        self.smart_shuffle_search_ready(serial, tracks);
     }
 
     pub(super) fn smart_shuffle_search_ready(&mut self, serial: u64, tracks: Vec<Track>) {

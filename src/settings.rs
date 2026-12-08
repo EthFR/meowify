@@ -311,6 +311,8 @@ pub struct Settings {
     pub library_card_pins: std::collections::BTreeSet<String>,
     /// Tracks excluded from this app's Smart Shuffle suggestions.
     pub smart_shuffle_excluded: std::collections::BTreeSet<String>,
+    /// Opt in to sending the current track ID to ReccoBeats for discovery.
+    pub smart_shuffle_v2: bool,
     /// Run the optional, separately downloaded Spotify Soloist player.
     pub soloist_enabled: bool,
     /// Soloist's audio quality: `None` leaves Spotify's default, or 2 to 5
@@ -568,6 +570,7 @@ impl Default for Settings {
                 .map(|(&widget, weight)| NowPlayingWidgetWeight { widget, weight })
                 .collect(),
             smart_shuffle_excluded: Default::default(),
+            smart_shuffle_v2: false,
             soloist_enabled: false,
             soloist_quality: None,
             soloist_normalize: true,

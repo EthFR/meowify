@@ -9980,6 +9980,9 @@ impl App {
                 };
                 self.smart_shuffle_top_tracks_ready();
             }
+            ApiResponse::SmartShuffleDiscovery { serial, tracks } => {
+                self.smart_shuffle_discovery_ready(serial, tracks);
+            }
             ApiResponse::SmartShuffleTracks { serial, result } => {
                 self.smart_shuffle_search_ready(serial, result.unwrap_or_default());
             }
