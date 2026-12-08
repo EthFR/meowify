@@ -675,7 +675,7 @@ fn create_ai_playlist(app: &mut App, ui: &mut egui::Ui) {
         field.request_focus();
     }
     ui.add_space(8.0);
-    ui.label(gettext(locale, "Your prompt is sent to NVIDIA NIM."));
+    ui.label(gettext(locale, "Your prompt is sent to Groq when configured, otherwise NVIDIA NIM. If Groq fails, NVIDIA is tried when configured."));
     if let Some(error) = error {
         ui.label(egui::RichText::new(error.as_str()).color(palette.danger));
     }

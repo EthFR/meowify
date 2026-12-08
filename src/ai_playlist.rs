@@ -122,13 +122,52 @@ async fn prepare(spotify: &ApiClient, prompt: &str) -> Result<(String, Vec<Strin
 }
 
 async fn suggest(client: &reqwest::Client, prompt: &str) -> Result<Plan, ApiError> {
-    let key = std::env::var("NVIDIA_API_KEY")
+    let groq = std::env::var("GROQ_API_KEY")
         .ok()
-        .filter(|key| !key.trim().is_empty())
-        .ok_or(ApiError::AiPlaylist(
-            "Set NVIDIA_API_KEY before launching Spotifast to use AI playlists.",
-        ))?;
-    request_plan(client, NIM_API, key.trim(), prompt).await
+        .filter(|key| !key.trim().is_empty());
+    let nvidia = std::env::var("NVIDIA_API_KEY")
+        .ok()
+        .filter(|key| !key.trim().is_empty());
+    if let Some(key) = groq {
+        match request_groq(client, key.trim(), prompt).await {
+            Ok(plan) => return Ok(plan),
+            Err(error) if nvidia.is_none() => return Err(error),
+            Err(_) => {}
+        }
+    }
+    if let Some(key) = nvidia {
+        return request_plan(client, NIM_API, key.trim(), prompt).await;
+    }
+    Err(ApiError::AiPlaylist(
+        "Set GROQ_API_KEY or NVIDIA_API_KEY before launching to use prompted playlists.",
+    ))
+}
+
+async fn request_groq(client: &reqwest::Client, key: &str, prompt: &str) -> Result<Plan, ApiError> {
+    let invalid =
+        ApiError::AiPlaylist("Groq couldn't generate a playlist. Check your key and try again.");
+    let response = client.post("https://api.groq.com/openai/v1/chat/completions")
+        .bearer_auth(key)
+        .timeout(Duration::from_secs(30))
+        .json(&json!({
+            "model": "llama-3.3-70b-versatile",
+            "max_tokens": 2500,
+            "messages": [
+                {"role": "system", "content": "Return only JSON with a playlist name and tracks. Use the shape {\"name\":\"...\",\"tracks\":[{\"title\":\"...\",\"artist\":\"...\"}]}. Suggest up to 20 distinct real songs matching the prompt, with exact titles and one credited artist."},
+                {"role": "user", "content": prompt}
+            ],
+            "response_format": {"type": "json_object"}
+        }))
+        .send().await.map_err(|_| invalid.clone())?
+        .error_for_status().map_err(|_| invalid.clone())?;
+    let completion: Completion = response.json().await.map_err(|_| invalid.clone())?;
+    let content = completion
+        .choices
+        .into_iter()
+        .next()
+        .and_then(|choice| choice.message.content)
+        .ok_or_else(|| invalid.clone())?;
+    serde_json::from_str(&content).map_err(|_| invalid)
 }
 
 async fn request_plan(

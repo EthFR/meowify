@@ -122,7 +122,8 @@ and [How it connects](https://spotifast.rocks/how-it-connects/) for the details.
 
 Use the **+** in Your Library to create a blank playlist or an **AI playlist**.
 AI creation asks NVIDIA NIM for the songs, with an API key in the
-`NVIDIA_API_KEY` environment variable when Spotifast starts. Spotifast uses
+`GROQ_API_KEY` or `NVIDIA_API_KEY` environment variable when Spotifast starts.
+Groq is tried first, with NVIDIA as a fallback if both are configured. Spotifast uses
 your authorized Spotify Web API access to match songs and create the playlist.
 Open an editable playlist
 to add songs by search or Spotify track link. The player bar also has a **Compact lyrics** card.
