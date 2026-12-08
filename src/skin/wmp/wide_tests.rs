@@ -246,6 +246,20 @@ fn the_transport_reaches_the_player() {
 }
 
 #[test]
+fn only_the_track_arrows_offer_a_queue_preview() {
+    let (mut runtime, key, now) = opened(&deck(PlayState::Playing));
+    for (x, expected) in [(190.0, true), (230.0, false), (269.0, true)] {
+        runtime.input(
+            key,
+            Input::Pointer { x, y: 147.0 },
+            Modifiers::default(),
+            now,
+        );
+        assert_eq!(runtime.hover_info(key).2, expected);
+    }
+}
+
+#[test]
 fn seek_volume_and_mute_reach_the_player() {
     let halfway = asks(PlayState::Playing, (245.0, 106.0));
     assert!(

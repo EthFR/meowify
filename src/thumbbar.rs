@@ -65,7 +65,7 @@ pub enum Icon {
 }
 
 /// The playing state the toolbar draws.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThumbState {
     /// Whether anything is playing or paused at all.
     pub has_track: bool,
@@ -74,14 +74,15 @@ pub struct ThumbState {
     pub can_control: bool,
     /// The system's theme, so the icons are visible against the flyout.
     pub dark: bool,
+    pub queue_tip: Option<String>,
 }
 
 /// One button, as the toolbar should show it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Button {
+pub struct Button<'a> {
     pub id: u32,
     pub icon: Icon,
-    pub tip: &'static str,
+    pub tip: &'a str,
     pub enabled: bool,
 }
 
@@ -89,13 +90,14 @@ pub struct Button {
 ///
 /// Always three, always in this order, always these identifiers. Windows took
 /// them at the window's first frame and will not take a different set.
-pub fn buttons(state: &ThumbState) -> [Button; COUNT] {
+pub fn buttons(state: &ThumbState) -> [Button<'_>; COUNT] {
     let transport = state.has_track && state.can_control;
+    let queue_tip = state.queue_tip.as_deref().filter(|_| transport);
     [
         Button {
             id: ID_PREVIOUS,
             icon: Icon::Previous,
-            tip: "Previous",
+            tip: queue_tip.unwrap_or("Previous"),
             enabled: transport,
         },
         Button {
@@ -111,7 +113,7 @@ pub fn buttons(state: &ThumbState) -> [Button; COUNT] {
         Button {
             id: ID_NEXT,
             icon: Icon::Next,
-            tip: "Next",
+            tip: queue_tip.unwrap_or("Next"),
             enabled: transport,
         },
     ]
@@ -196,7 +198,8 @@ mod tests {
 
     #[test]
     fn nothing_playing_leaves_every_button_dead() {
-        let buttons = buttons(&ThumbState::default());
+        let state = ThumbState::default();
+        let buttons = buttons(&state);
         assert!(buttons.iter().all(|button| !button.enabled));
         // Still three of them: Windows will not accept a shorter set later.
         assert_eq!(buttons.len(), COUNT);
@@ -211,7 +214,7 @@ mod tests {
         };
         let playing = ThumbState {
             playing: true,
-            ..paused
+            ..paused.clone()
         };
         assert_eq!(buttons(&paused)[1].icon, Icon::Play);
         assert_eq!(buttons(&paused)[1].tip, "Play");
@@ -227,6 +230,20 @@ mod tests {
             ..Default::default()
         };
         assert!(buttons(&state).iter().all(|button| !button.enabled));
+    }
+
+    #[test]
+    fn both_skip_buttons_preview_the_same_queue_head() {
+        let state = ThumbState {
+            has_track: true,
+            can_control: true,
+            queue_tip: Some("Next up: Test song".into()),
+            ..Default::default()
+        };
+        let [previous, play, next] = buttons(&state);
+        assert_eq!(previous.tip, "Next up: Test song");
+        assert_eq!(next.tip, previous.tip);
+        assert_eq!(play.tip, "Play");
     }
 
     #[test]
@@ -276,7 +293,7 @@ mod tests {
                 command
                     .action(&ThumbState {
                         can_control: false,
-                        ..state
+                        ..state.clone()
                     })
                     .is_none()
             );

@@ -189,13 +189,13 @@ struct Interaction {
     choice: Option<Choice>,
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct State {
     pub(crate) locale: Locale,
     pub(crate) palette: Palette,
     pub(crate) hidden: bool,
     pub(crate) playing: bool,
     pub(crate) has_song: bool,
+    pub(crate) queue_preview: Option<widgets::QueuePreview>,
 }
 
 impl Menu {
@@ -214,7 +214,7 @@ impl Menu {
             .take()
     }
 
-    pub(crate) fn draw(&self, ui: &mut Ui, state: State) {
+    pub(crate) fn draw(&self, ui: &mut Ui, state: &State) {
         let ctx = ui.ctx().clone();
         let mut interaction = self.interaction.lock().unwrap_or_else(|p| p.into_inner());
         if interaction.first_frame.is_none() {
@@ -246,14 +246,15 @@ impl Menu {
         }
     }
 
-    fn items(&self, ui: &mut Ui, state: State) -> Option<Choice> {
+    fn items(&self, ui: &mut Ui, state: &State) -> Option<Choice> {
         let State {
             locale,
             palette,
             hidden,
             playing,
             has_song,
-        } = state;
+            ..
+        } = *state;
         ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let rows = [
@@ -284,13 +285,20 @@ impl Menu {
                 if matches!(index, 2 | 6) {
                     widgets::menu_separator(ui, &palette);
                 }
-                if widgets::menu_item_enabled(
+                let (response, clicked) = widgets::menu_item_response(
                     ui,
                     &palette,
                     Some(icon),
                     &gettext(locale, label),
                     enabled,
-                ) {
+                    false,
+                );
+                if matches!(action, Choice::Next | Choice::Previous)
+                    && let Some(preview) = &state.queue_preview
+                {
+                    response.on_hover_ui(|ui| preview.show(ui, &palette, locale));
+                }
+                if clicked {
                     choice = Some(action);
                 }
             }

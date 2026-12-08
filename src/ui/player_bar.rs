@@ -9,7 +9,7 @@ use crate::player::RepeatMode;
 use crate::theme::{self, Icon};
 use crate::util;
 
-use super::widgets::{PlaylistChecks, SliderEvent, thin_slider};
+use super::widgets::{PlaylistChecks, SliderEvent, queue_preview_hover, thin_slider};
 
 /// How much of the playing art's tint the bar's fill carries.
 const TINT_STRENGTH: f32 = 0.12;
@@ -885,16 +885,16 @@ pub(super) fn transport_controls(
     if local {
         cell.disable();
     }
-    if theme::icon_button(
+    let label = gettext(app.locale, "Previous");
+    let previous = theme::labeled_icon_button(
         &mut cell,
         Icon::SkipBackFilled,
         18.0,
         dim,
         palette.text,
-        &gettext(app.locale, "Previous"),
-    )
-    .clicked()
-    {
+        &label,
+    );
+    if queue_preview_hover(app, previous, &label).clicked() {
         app.actions.push(Action::Previous);
     }
 
@@ -950,16 +950,16 @@ pub(super) fn transport_controls(
     if local && !app.private_has_next() {
         cell.disable();
     }
-    if theme::icon_button(
+    let label = gettext(app.locale, "Next");
+    let next = theme::labeled_icon_button(
         &mut cell,
         Icon::SkipForwardFilled,
         18.0,
         dim,
         palette.text,
-        &gettext(app.locale, "Next"),
-    )
-    .clicked()
-    {
+        &label,
+    );
+    if queue_preview_hover(app, next, &label).clicked() {
         app.actions.push(Action::Next);
     }
 

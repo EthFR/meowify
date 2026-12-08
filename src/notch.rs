@@ -43,6 +43,7 @@ pub struct NotchTrackInfo {
     pub is_remote: bool,
     pub shuffle: bool,
     pub repeat: crate::player::RepeatMode,
+    pub queue_tip: Option<String>,
 }
 
 /// Pure helper to determine whether the notch overlay window should be visible on screen.
@@ -339,6 +340,7 @@ mod tests {
             is_remote: false,
             shuffle: false,
             repeat: crate::player::RepeatMode::Off,
+            queue_tip: None,
         };
         let b = a.clone();
         assert_eq!(a, b);
@@ -517,6 +519,7 @@ mod tests {
             is_remote: false,
             shuffle: false,
             repeat: crate::player::RepeatMode::Off,
+            queue_tip: None,
         };
         let mut t2 = t1.clone();
 
@@ -573,6 +576,7 @@ mod tests {
             is_remote: false,
             shuffle: false,
             repeat: crate::player::RepeatMode::Off,
+            queue_tip: None,
         };
 
         // Same second (10100 -> 10900) does not flag progress changed

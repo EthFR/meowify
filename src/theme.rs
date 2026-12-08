@@ -621,10 +621,26 @@ pub fn icon_button(
     hover: Color32,
     tooltip: &str,
 ) -> Response {
+    let response = labeled_icon_button(ui, icon, size, color, hover, tooltip);
+    if tooltip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tooltip)
+    }
+}
+
+pub(crate) fn labeled_icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    size: f32,
+    color: Color32,
+    hover: Color32,
+    label: &str,
+) -> Response {
     let edge = size + ICON_BUTTON_PAD;
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(edge), Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tooltip)
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
     if ui.is_rect_visible(rect) {
         let tint = if response.hovered() || response.has_focus() {
@@ -641,11 +657,7 @@ pub fn icon_button(
         paint_icon(ui, icon, rect, size * scale, tint);
     }
     focus_ring(ui, &response);
-    if tooltip.is_empty() {
-        response
-    } else {
-        response.on_hover_text(tooltip)
-    }
+    response
 }
 
 /// Horizontal offset that optically centers play triangles.

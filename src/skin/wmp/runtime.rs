@@ -775,13 +775,13 @@ impl Runtime {
         commands
     }
 
-    /// The tooltip and cursor of what is under the pointer.
-    pub fn hover_info(&self, key: u32) -> (Option<String>, Option<String>) {
+    /// The tooltip, cursor and track-skip status of what is under the pointer.
+    pub fn hover_info(&self, key: u32) -> (Option<String>, Option<String>, bool) {
         let Some(view) = self.view(key) else {
-            return (None, None);
+            return (None, None, false);
         };
         let Some(element) = view.state.hover.and_then(|id| view.state.elements.get(id)) else {
-            return (None, None);
+            return (None, None, false);
         };
         let tip = match element.kind {
             Kind::Button | Kind::ButtonElement => {
@@ -795,7 +795,12 @@ impl Runtime {
         let cursor = element.str("cursor").or_else(|| {
             matches!(element.kind, Kind::Slider | Kind::CustomSlider).then(|| "hand".to_owned())
         });
-        (tip, cursor)
+        let skip = element.enabled
+            && matches!(element.kind, Kind::Button | Kind::ButtonElement)
+            && matches!(element.handlers.get("onclick"), Some(Handler::Source(script)) if {
+                script.contains("player.controls.previous(") || script.contains("player.controls.next(")
+            });
+        (tip, cursor, skip)
     }
 
     /// Takes in one thing the user did to a view. Handlers run at once;

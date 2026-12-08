@@ -18,6 +18,130 @@ pub const CARD_ART: f32 = CARD_WIDTH - 24.0;
 pub const CARD_GAP: f32 = 14.0;
 pub const PAGE_PADDING: f32 = 24.0;
 
+pub(crate) const QUEUE_PREVIEW_COVER: f32 = 32.0;
+
+#[derive(Debug, Default)]
+pub(crate) struct QueuePreview {
+    pub(crate) title: String,
+    pub(crate) subtitle: String,
+    pub(crate) artwork: Option<String>,
+}
+
+impl QueuePreview {
+    pub(crate) fn tooltip(&self, locale: Locale) -> String {
+        let heading = gettext(locale, "Next up");
+        let title = self.title.replace(['\r', '\n'], " ");
+        if self.subtitle.is_empty() {
+            return format!("{heading}: {title}");
+        }
+        let subtitle = self.subtitle.replace(['\r', '\n'], " ");
+        format!("{heading}: {title} · {subtitle}")
+    }
+
+    pub(crate) fn show(&self, ui: &mut Ui, palette: &Palette, locale: Locale) {
+        ui.set_max_width((ui.ctx().content_rect().width() - 24.0).clamp(80.0, 252.0));
+        queue_preview_line(
+            ui,
+            &gettext(locale, "Next up"),
+            theme::regular(11.0),
+            palette.dim,
+        );
+        ui.horizontal(|ui| {
+            cover(
+                ui,
+                palette,
+                self.artwork.as_deref(),
+                QUEUE_PREVIEW_COVER,
+                4.0,
+                Icon::Music,
+            );
+            ui.vertical(|ui| {
+                queue_preview_line(ui, &self.title, theme::semibold(13.0), palette.text);
+                if !self.subtitle.is_empty() {
+                    queue_preview_line(ui, &self.subtitle, theme::regular(11.0), palette.dim);
+                }
+            });
+        });
+    }
+}
+
+fn queue_preview_line(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) {
+    let line = crate::bidi::layout(
+        ui.painter(),
+        text,
+        font,
+        color,
+        ui.available_width(),
+        1,
+        Some('…'),
+    );
+    ui.label(line);
+}
+
+pub(super) fn queue_preview_hover(
+    app: &App,
+    response: egui::Response,
+    label: &str,
+) -> egui::Response {
+    let ctx = &response.ctx;
+    let hovered = if response.enabled() {
+        response.hovered()
+    } else {
+        response.contains_pointer()
+    };
+    // A rolled-up skin is shorter than the card. Give the preview its own
+    // click-through surface so it doesn't cover the transport controls.
+    if hovered
+        && ctx.viewport_rect().height() < 76.0
+        && !ctx.embed_viewports()
+        && let Some(preview) = app.queue_preview(QUEUE_PREVIEW_COVER)
+    {
+        let width = ctx.viewport_rect().width().clamp(150.0, 256.0);
+        let height = 68.0;
+        let mut viewport = egui::ViewportBuilder::default()
+            .with_decorations(false)
+            .with_taskbar(false)
+            .with_resizable(false)
+            .with_active(false)
+            .with_mouse_passthrough(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_inner_size(vec2(width, height));
+        // Wayland compositors may choose the preview's position themselves.
+        if let Some(window) = ctx.input(|input| input.viewport().inner_rect) {
+            let left = (window.min.x + response.rect.center().x - width / 2.0)
+                .clamp(window.min.x, (window.max.x - width).max(window.min.x));
+            let top = if window.min.y >= height + 4.0 {
+                window.min.y - height - 4.0
+            } else {
+                window.max.y + 4.0
+            };
+            viewport = viewport.with_position(pos2(left, top));
+        }
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of((ctx.viewport_id(), "queue-preview")),
+            viewport,
+            |ui, _| {
+                egui::CentralPanel::default()
+                    .frame(menu_frame(&app.palette).shadow(egui::epaint::Shadow::NONE))
+                    .show(ui, |ui| preview.show(ui, &app.palette, app.locale));
+            },
+        );
+        return response;
+    }
+    let show = |ui: &mut Ui| {
+        if let Some(preview) = app.queue_preview(QUEUE_PREVIEW_COVER) {
+            preview.show(ui, &app.palette, app.locale);
+        } else {
+            ui.label(label);
+        }
+    };
+    if response.enabled() {
+        response.on_hover_ui(show)
+    } else {
+        response.on_disabled_hover_ui(show)
+    }
+}
+
 /// Draws an image (or a placeholder) in a square.
 pub fn cover(
     ui: &mut Ui,
@@ -442,7 +566,7 @@ pub fn menu_item_enabled(
 /// A menu item that may be highlighted as the keyboard's choice, as the
 /// pointer would highlight it. Returns its response and whether it was
 /// clicked.
-fn menu_item_response(
+pub(crate) fn menu_item_response(
     ui: &mut Ui,
     palette: &Palette,
     icon: Option<Icon>,

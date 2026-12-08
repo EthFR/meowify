@@ -1554,6 +1554,14 @@ pub fn sync_state(enabled: bool, is_background: bool, track: Option<&NotchTrackI
         }
     }
 
+    let old_tip = ctrl.track.as_ref().and_then(|item| item.queue_tip.as_ref());
+    let queue_tip = track.and_then(|item| item.queue_tip.as_ref());
+    if old_tip != queue_tip {
+        let tooltip = queue_tip.map(|tip| NSString::from_str(tip));
+        ctrl.prev_button.setToolTip(tooltip.as_deref());
+        ctrl.next_button.setToolTip(tooltip.as_deref());
+    }
+
     // Update track metadata
     let track_changed = crate::notch::is_track_metadata_different(ctrl.track.as_ref(), track);
     if track_changed {

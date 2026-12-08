@@ -4834,13 +4834,8 @@ impl App {
         if let Some(url) = now.art_small.or(now.art_url) {
             self.tint_for(Some(&url));
         }
-        if matches!(self.page(), Page::Queue)
-            || self.show_queue_panel
-            || (self.show_mini_player && self.show_mini_queue)
-            || (self.settings.winamp_window && self.settings.playlist_open)
-        {
-            self.refresh_queue(true);
-        }
+        // Playback controls preview the queue even when its panel is closed.
+        self.refresh_queue(true);
         if self.show_lyrics_panel
             || self.lyrics_fullscreen.is_some()
             || (self.focus_until.is_some() && self.show_focus_lyrics)
@@ -6270,7 +6265,7 @@ impl App {
             ctx.show_viewport_deferred(
                 egui::ViewportId::from_hash_of("windows-tray-menu"),
                 crate::windows_tray::viewport(menu.position),
-                move |ui, _| menu.draw(ui, state),
+                move |ui, _| menu.draw(ui, &state),
             );
         }
     }
@@ -6310,7 +6305,7 @@ impl App {
     pub fn draw_tray_menu(&mut self, ui: &mut egui::Ui) {
         self.apply_theme(ui.ctx());
         if let Some(menu) = &self.tray_menu {
-            menu.draw(ui, self.tray_menu_state());
+            menu.draw(ui, &self.tray_menu_state());
         }
     }
 
@@ -6323,6 +6318,7 @@ impl App {
             hidden: self.window_hidden,
             playing: now.as_ref().is_some_and(|item| item.playing),
             has_song: now.is_some(),
+            queue_preview: self.queue_preview(crate::ui::widgets::QUEUE_PREVIEW_COVER),
         }
     }
 
@@ -6533,6 +6529,9 @@ impl App {
             playing: now.as_ref().is_some_and(|now| now.playing),
             can_control: now.as_ref().is_some_and(|now| now.can_control),
             dark,
+            queue_tip: self
+                .queue_preview(0.0)
+                .map(|preview| preview.tooltip(self.locale)),
         }
     }
 
@@ -11215,6 +11214,35 @@ impl App {
 
     pub(crate) fn private_has_next(&self) -> bool {
         !self.private_queue.is_empty()
+    }
+
+    pub(crate) fn queue_preview(&self, art_size: f32) -> Option<crate::ui::widgets::QueuePreview> {
+        use crate::ui::widgets::QueuePreview;
+
+        if self.settings.local_library_mode {
+            let path = self.private_queue.front()?;
+            return Some(QueuePreview {
+                title: path.file_stem()?.to_string_lossy().into_owned(),
+                ..Default::default()
+            });
+        }
+        let queue = self.queue.get()?;
+        let current = queue.currently_playing.as_ref()?;
+        if self.current_track_uri().as_deref() != Some(current.uri()) {
+            return None;
+        }
+        let item = queue.queue.first()?;
+        if item.name().trim().is_empty() {
+            return None;
+        }
+        Some(QueuePreview {
+            title: item.name().to_owned(),
+            subtitle: item.subtitle(),
+            artwork: item
+                .image(self.art_px(art_size))
+                .filter(|_| art_size > 0.0)
+                .map(str::to_owned),
+        })
     }
 
     pub(crate) fn private_volume_percent(&self) -> u8 {
@@ -16765,6 +16793,9 @@ impl App {
                 is_remote: !now.local,
                 shuffle: now.shuffle,
                 repeat: now.repeat,
+                queue_tip: self
+                    .queue_preview(0.0)
+                    .map(|preview| preview.tooltip(self.locale)),
             }
         });
         crate::notch::sync_state(enabled, is_background, track_info.as_ref());
@@ -22377,6 +22408,54 @@ mod tests {
                 .map(|item| item.uri().to_string())
                 .collect(),
         )
+    }
+
+    #[test]
+    fn the_hover_preview_follows_the_queue_head_and_hides_stale_rows() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let item = |id: &str, title: &str| {
+            PlayableItem::Track(Track {
+                id: Some(id.into()),
+                uri: format!("spotify:track:{id}"),
+                name: title.into(),
+                ..Default::default()
+            })
+        };
+        app.queue = Loadable::Loaded(Queue {
+            currently_playing: Some(item("a", "Playing")),
+            queue: vec![item("b", "First in queue"), item("c", "Second in queue")],
+        });
+
+        let preview = app.queue_preview(32.0).expect("the queue follows playback");
+        assert_eq!(preview.tooltip(Locale::English), "Next up: First in queue");
+
+        app.apply(Action::Next, &egui::Context::default());
+        let preview = app
+            .queue_preview(32.0)
+            .expect("the queue advanced immediately");
+        assert_eq!(preview.title, "Second in queue");
+
+        app.queue = Loadable::Loaded(Queue {
+            currently_playing: Some(item("a", "Old track")),
+            queue: vec![item("c", "Stale row")],
+        });
+        assert!(app.queue_preview(32.0).is_none());
+    }
+
+    #[test]
+    fn the_local_hover_preview_uses_the_local_queue() {
+        let mut app = headless_app();
+        app.settings.local_library_mode = true;
+        assert!(app.queue_preview(32.0).is_none());
+        app.private_queue.push_back("/music/Next song.mp3".into());
+        let preview = app.queue_preview(32.0).expect("a local file is queued");
+        assert_eq!(preview.title, "Next song");
+        assert!(preview.artwork.is_none());
     }
 
     /// Next moves the queue head to the playing row immediately.

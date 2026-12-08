@@ -196,6 +196,11 @@ list stays open beside its songs. In Focus Mode, first select
 drag rows to reorder songs you queued while using the built-in player.
 See [The Queue's Rules](/queue/).
 
+Hover over **Next** or **Previous** to see the first song in the queue, with
+its title, artist, and cover when available. The preview is available in the
+player bar, Mini player, and Winamp controls, including the playlist controls.
+The macOS notch and Windows taskbar use their system tooltips for the preview.
+
 Choose **Mini player** in the playback bar or its options menu to open an
 always-on-top window with the current cover, playback controls, and progress.
 Hover over the artwork to reveal playback, Shuffle, Repeat, and the seek bar.

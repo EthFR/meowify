@@ -190,13 +190,20 @@ fn draw_view(app: &mut App, runtime: &mut Runtime, ui: &mut Ui, key: u32, primar
         }
     }
 
-    let (tip, cursor) = runtime.hover_info(key);
+    let (tip, cursor, skip) = runtime.hover_info(key);
     if let Some(cursor) = cursor
         && cursor.eq_ignore_ascii_case("hand")
     {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if let Some(tip) = tip {
+    if skip && !egui::Popup::is_any_open(&ctx) {
+        let fallback = gettext(app.locale, "Next up");
+        crate::ui::widgets::queue_preview_hover(
+            app,
+            background,
+            tip.as_deref().unwrap_or(&fallback),
+        );
+    } else if let Some(tip) = tip {
         background.on_hover_text(tip);
     }
 

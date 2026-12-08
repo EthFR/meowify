@@ -318,7 +318,7 @@ impl Attached {
             self.icon_size = size;
             self.shown = None;
         }
-        if self.shown == Some(state) {
+        if self.shown.as_ref() == Some(&state) {
             return;
         }
         if self.taskbar == 0 && !self.connect() {
@@ -529,7 +529,7 @@ fn icon_size(hwnd: HWND) -> u32 {
 }
 
 /// One button as Windows wants it described.
-fn descriptor(button: &Button, icon: HICON) -> THUMBBUTTON {
+fn descriptor(button: &Button<'_>, icon: HICON) -> THUMBBUTTON {
     let mut thumb: THUMBBUTTON = unsafe { std::mem::zeroed() };
     thumb.dwMask = THB_ICON | THB_TOOLTIP | THB_FLAGS;
     thumb.iId = button.id;
@@ -538,6 +538,9 @@ fn descriptor(button: &Button, icon: HICON) -> THUMBBUTTON {
     let tip = thumb.szTip.len() - 1;
     for (slot, unit) in thumb.szTip[..tip].iter_mut().zip(button.tip.encode_utf16()) {
         *slot = unit;
+    }
+    if matches!(thumb.szTip[tip - 1], 0xD800..=0xDBFF) {
+        thumb.szTip[tip - 1] = 0;
     }
     thumb.dwFlags = if button.enabled {
         THBF_ENABLED
@@ -951,6 +954,7 @@ mod tests {
             playing: true,
             can_control: true,
             dark: true,
+            queue_tip: None,
         };
         // #given a toolbar standing on the first taskbar button
         let mut attached = Attached {

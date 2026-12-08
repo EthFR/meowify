@@ -719,6 +719,15 @@ fn shade_bar(
     ];
     for (name, area) in mini {
         let response = view.interact(area, &format!("shade-{name}"), Sense::click());
+        let response = match name {
+            "previous" => {
+                super::widgets::queue_preview_hover(app, response, &gettext(app.locale, "Previous"))
+            }
+            "next" => {
+                super::widgets::queue_preview_hover(app, response, &gettext(app.locale, "Next"))
+            }
+            _ => response,
+        };
         if !response.clicked() {
             continue;
         }
@@ -1614,13 +1623,13 @@ fn windows_buttons(app: &mut App, view: &mut View) {
 
 fn transport(app: &mut App, view: &mut View, now: Option<&NowPlaying>) {
     let playing = now.is_some_and(|now| now.playing);
-    if view
-        .button(
-            layout::PREVIOUS,
-            sprites::PREVIOUS,
-            sprites::PREVIOUS_PRESSED,
-            "previous",
-        )
+    let previous = view.button(
+        layout::PREVIOUS,
+        sprites::PREVIOUS,
+        sprites::PREVIOUS_PRESSED,
+        "previous",
+    );
+    if super::widgets::queue_preview_hover(app, previous, &gettext(app.locale, "Previous"))
         .clicked()
     {
         app.actions.push(Action::Previous);
@@ -1669,10 +1678,8 @@ fn transport(app: &mut App, view: &mut View, now: Option<&NowPlaying>) {
         }
         app.actions.push(Action::Seek(0));
     }
-    if view
-        .button(layout::NEXT, sprites::NEXT, sprites::NEXT_PRESSED, "next")
-        .clicked()
-    {
+    let next = view.button(layout::NEXT, sprites::NEXT, sprites::NEXT_PRESSED, "next");
+    if super::widgets::queue_preview_hover(app, next, &gettext(app.locale, "Next")).clicked() {
         app.actions.push(Action::Next);
     }
     if view

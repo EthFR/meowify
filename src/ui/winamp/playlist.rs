@@ -100,6 +100,17 @@ fn mini_transport(app: &mut App, view: &mut View, now: Option<&NowPlaying>, heig
     {
         let cell = Area::new(x + 10 * index as u32, y, 10, 10);
         let response = view.interact(cell, &format!("playlist-{name}"), Sense::click());
+        let response = match name {
+            "previous" => crate::ui::widgets::queue_preview_hover(
+                app,
+                response,
+                &gettext(app.locale, "Previous"),
+            ),
+            "next" => {
+                crate::ui::widgets::queue_preview_hover(app, response, &gettext(app.locale, "Next"))
+            }
+            _ => response,
+        };
         if !response.clicked() {
             continue;
         }
