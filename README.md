@@ -247,3 +247,21 @@ reported audio-feature estimates (no key required). Missing measurements are
 shown as unavailable. The monitor icon on the playing card shows or hides
 Now Playing details. See [DESIGN.md](DESIGN.md) for provider details and the
 remaining discovery roadmap.
+
+### Party / Jam
+
+Open **Party / Jam** from the player bar, its overflow menu, or Now Playing.
+The side panel has Party, Members and Settings tabs, an invitation link
+handoff, and access to the existing Spotify Connect device picker and queue.
+Native Jam creation, membership, permissions and ending a session are managed
+in Spotify itself. The built-in player uses librespot; Jam continuity after
+a Connect device transfer is not yet verified.
+
+### Experimental New Backend
+
+Enable **Settings → Experiments → New Backend** for session-first artist
+releases, radio recommendations, remote Smart Shuffle, Meowify Daily and
+Meowify Weekly (Home, with an explicit save-as-private-playlist action),
+and independent provider discovery. Set `LASTFM_API_KEY` for Last.fm;
+MusicBrainz, ListenBrainz, Deezer and ReccoBeats read requests do not require
+a bundled API key. Provider access and results depend on availability.

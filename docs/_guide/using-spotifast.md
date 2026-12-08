@@ -981,8 +981,12 @@ local files folder. Spotify catalogue entries are saved as links. Use
 for offline listening to Spotify catalogue audio.
 
 **Spotify Jam & Messages** in the track and playlist menus opens the item
-or a pasted Jam invitation in Spotify. It also links to Spotify’s instructions
-for starting a Jam and chatting.
+or a pasted Jam invitation in Spotify. **Party / Jam** opens the side panel
+with Party, Members and Settings tabs. Paste or copy an invite, open the
+Spotify Connect device picker or normal playback queue, and follow the
+member and host settings links to Spotify. Meowify does not yet read or
+modify native membership, and transferring playback is not a confirmed way
+to preserve a Jam.
 
 Select **+** in Your Library and choose **New playlist** or **AI playlist**.
 For an AI playlist, set the `NVIDIA_API_KEY` environment variable before

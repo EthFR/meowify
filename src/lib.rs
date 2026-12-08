@@ -1,7 +1,5 @@
 //! Spotifast's internals, exposed so diagnostics and tests can reach them.
 
-mod discovery;
-
 pub mod account_cache;
 mod ai_playlist;
 pub mod api;
@@ -18,6 +16,7 @@ pub mod credentials;
 pub mod demo;
 pub mod device_history;
 mod discord;
+pub mod discovery;
 pub mod emoji;
 pub mod eq;
 pub mod extensions;

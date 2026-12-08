@@ -309,9 +309,11 @@ pub struct Settings {
     pub local_playlists: std::collections::BTreeMap<String, Vec<std::path::PathBuf>>,
     pub local_playlist_folders: SongFolders,
     pub library_card_pins: std::collections::BTreeSet<String>,
+    /// Opt in to the experimental session-first catalogue and discovery backend.
+    pub new_backend: bool,
     /// Tracks excluded from this app's Smart Shuffle suggestions.
     pub smart_shuffle_excluded: std::collections::BTreeSet<String>,
-    /// Opt in to sending the current track ID to ReccoBeats for discovery.
+    /// Optional external recommendation request, separate from New Backend.
     pub smart_shuffle_v2: bool,
     /// Run the optional, separately downloaded Spotify Soloist player.
     pub soloist_enabled: bool,
@@ -569,6 +571,7 @@ impl Default for Settings {
                 .zip([80, 70, 60, 50])
                 .map(|(&widget, weight)| NowPlayingWidgetWeight { widget, weight })
                 .collect(),
+            new_backend: false,
             smart_shuffle_excluded: Default::default(),
             smart_shuffle_v2: false,
             soloist_enabled: false,
@@ -1402,6 +1405,16 @@ mod tests {
             "a chosen 60 is not taken for the default, which a real report would replace"
         );
         assert_eq!(real, (144, 144), "a real rate stays");
+    }
+
+    #[test]
+    fn new_backend_is_opt_in_and_persists() {
+        let mut settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!settings.new_backend);
+        settings.new_backend = true;
+        let restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert!(restored.new_backend);
     }
 
     #[test]

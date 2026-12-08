@@ -58,6 +58,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.settings.home.recommendations.visible {
         recommendations(app, ui);
     }
+    if app.settings.new_backend {
+        generated_mixes(app, ui);
+        independent_discovery(app, ui);
+    }
 }
 
 struct Tile {
@@ -989,6 +993,115 @@ fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
         && theme::link(ui, &*more, theme::semibold(14.0), palette.secondary).clicked()
     {
         app.actions.push(Action::Open(Page::TopSongs));
+    }
+    ui.add_space(16.0);
+}
+
+fn generated_mixes(app: &mut App, ui: &mut egui::Ui) {
+    use crate::discovery::GeneratedMix;
+    for (name, mix) in [
+        ("Meowify Daily", app.home.generated_mixes.daily.clone()),
+        ("Meowify Weekly", app.home.generated_mixes.weekly.clone()),
+    ] {
+        let Some(GeneratedMix { tracks, .. }) = mix else {
+            theme::section_title(ui, &app.palette, name);
+            ui.label("Waiting for Spotify discovery recommendations.");
+            continue;
+        };
+        ui.horizontal_wrapped(|ui| {
+            theme::section_title(ui, &app.palette, name);
+            if ui
+                .add_enabled(
+                    !app.playlist_busy,
+                    egui::Button::new("Save as private playlist"),
+                )
+                .clicked()
+            {
+                app.actions.push(Action::CreatePlaylist {
+                    name: name.into(),
+                    public: false,
+                    add_uris: tracks.iter().map(|track| track.uri.clone()).collect(),
+                });
+            }
+        });
+        track_list(
+            app,
+            ui,
+            "Generated picks",
+            Loadable::Loaded(tracks),
+            20,
+            None,
+            None,
+        );
+    }
+}
+
+fn independent_discovery(app: &mut App, ui: &mut egui::Ui) {
+    use crate::discovery::Source;
+    theme::section_title(ui, &app.palette, "Independent discovery");
+    ui.label("Search a separate provider using a manually entered seed. Results open in your browser; no Spotify listening history is sent.");
+    let id = egui::Id::new("new-backend-discovery-source");
+    let query_id = egui::Id::new("new-backend-discovery-query");
+    let mut source = ui
+        .data(|data| data.get_temp::<Source>(id))
+        .unwrap_or_default();
+    let mut query = ui
+        .data(|data| data.get_temp::<String>(query_id))
+        .unwrap_or_default();
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(source.label())
+        .show_ui(ui, |ui| {
+            for provider in Source::ALL {
+                ui.selectable_value(&mut source, provider, provider.label());
+            }
+        });
+    ui.horizontal_wrapped(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut query)
+                .hint_text(source.hint())
+                .desired_width(230.0),
+        );
+        if ui
+            .add_enabled(
+                !query.trim().is_empty() && !app.discovery_results.is_loading(),
+                egui::Button::new("Search"),
+            )
+            .clicked()
+        {
+            app.actions.push(Action::SearchDiscovery {
+                source,
+                query: query.clone(),
+            });
+        }
+    });
+    ui.data_mut(|data| {
+        data.insert_temp(id, source);
+        data.insert_temp(query_id, query);
+    });
+    match &app.discovery_results {
+        Loadable::Loading => {
+            ui.spinner();
+        }
+        Loadable::Failed(error) => {
+            ui.label(error);
+        }
+        Loadable::Loaded(items) => {
+            ui.label(app.discovery_source.label());
+            if items.is_empty() {
+                ui.label("No results from this provider.");
+            }
+            for item in items {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.link(&item.title).clicked() {
+                        app.actions.push(Action::OpenUrl(item.url.clone()));
+                    }
+                    if !item.artist.is_empty() {
+                        ui.label(&item.artist);
+                    }
+                });
+            }
+        }
+        Loadable::NotLoaded => {}
     }
     ui.add_space(16.0);
 }

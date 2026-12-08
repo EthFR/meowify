@@ -219,8 +219,7 @@ The Now Playing card now has a dedicated monitor toggle. The existing media
 selector opens Video & Song DNA, with a keyless external YouTube search, an
 optional YouTube Data API candidate list, and ReccoBeats recording estimates.
 The search inputs are independent and are not populated from Spotify. No
-synchronized or embedded video mode is implemented. Generated playlists,
-automatic matching and the other roadmap items remain design-only.
+synchronized or embedded video mode is implemented. Automatic matching and the other roadmap items remain design-only; see the later New Backend section for generated mixes.
 
 ### Developer key setup
 
@@ -230,3 +229,52 @@ On Bash: `export MEOWIFY_YOUTUBE_API_KEY="your-key"`. Then launch Meowify
 from that shell. The keyless browser link and Song DNA lookup work without
 this key, subject to provider availability. A key for a roadmap provider
 does not enable its feature until the corresponding integration is built.
+
+## Party / Jam
+
+A separate resizable right panel, with Party, Members and Settings tabs,
+shares the existing queue width and replaces the other playback side panels.
+It opens validated native invitation links and exposes the normal Spotify
+Connect device picker and playback queue without changing their semantics.
+Host and member controls hand off to Spotify; they never display fabricated
+participants or permission values.
+
+Meowify's pinned librespot revision (46053103d75932e3fa66250d794d4dd827e67c93)
+contains the social_connect_v2 SessionUpdate schema. The Spirc handler updates
+the playback session ID for its own host device but explicitly leaves Jam
+support for future work. No supported public API for native management was
+verified. Do not expose member/permission changes as working until there is
+an authorized provider with tested operations. No new private endpoints,
+credentials, or backend service are used by the panel.
+
+
+## New Backend experiment
+
+Settings → Experiments → New Backend is an opt-in, persisted switch, off by
+default. It enables the new artist discography and radio-derived Home
+recommendations routes, and remote-device Smart Shuffle radio suggestions when
+a playback session is connected. The existing same-account check and Web API
+fallbacks remain in force. Existing playback, Spotify-generated mixes, AI
+prompted playlists, external video discovery and Song DNA retain their
+independent provider routes; this switch does not enable unimplemented providers
+or native Jam management. No credentials or external endpoints are added.
+
+### Generated mixes and independent providers
+
+New Backend now saves account-scoped Meowify Daily (up to 10 tracks) and
+Meowify Weekly (up to 20 tracks) on successful Spotify recommendations.
+UTC day and Monday-based week identifiers prevent a refresh from changing a
+mix mid-period. On the next successful Home refresh after rollover, the
+mix is replaced. Old mixes survive a failed request, and saving as a private
+Spotify playlist is an explicit action. No automatic writes or cross-service
+identity matching are performed.
+
+The same Home surface offers independent, manually initiated artist/genre
+picks from Last.fm, MusicBrainz recording search, ListenBrainz collaborative
+recommendations, Deezer search, and ReccoBeats UUID recommendations. Only
+Last.fm requires a key for these reads (LASTFM_API_KEY). MusicBrainz lookups
+are serialized and paced; results retain the provider's identity. Deezer
+access and ReccoBeats recommendations remain experimental until live verified.
+External results open provider links and do not enter the Spotify queue.
+New Backend prefers radio for Smart Shuffle, while the older separate Smart
+Shuffle 2.0 experiment retains its explicit opt-in outside New Backend.

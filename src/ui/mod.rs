@@ -9,6 +9,7 @@ pub(crate) mod devices;
 mod dialogs;
 pub(crate) mod friends;
 pub mod home;
+pub(crate) mod jam;
 mod keys;
 pub mod library;
 mod live_events;
@@ -154,6 +155,8 @@ fn playback_side_panel(app: &mut App, ui: &mut egui::Ui) {
     let id = Id::new("playback-side-panel");
     let active = if playlist_mix::visible(app) {
         Some("playlist-mix-panel")
+    } else if app.show_jam_panel {
+        Some("jam-panel")
     } else if app.show_queue_panel {
         Some("queue-panel")
     } else if app.show_lyrics_panel {
@@ -172,6 +175,7 @@ fn playback_side_panel(app: &mut App, ui: &mut egui::Ui) {
             "queue-panel",
             "lyrics-panel",
             "friends-panel",
+            "jam-panel",
             "now-playing-panel",
         ] {
             ui.ctx()
@@ -198,6 +202,7 @@ fn playback_side_panel(app: &mut App, ui: &mut egui::Ui) {
         Some("queue-panel") => queue::side_panel(app, ui),
         Some("lyrics-panel") => lyrics::side_panel(app, ui),
         Some("friends-panel") => friends::side_panel(app, ui),
+        Some("jam-panel") => jam::side_panel(app, ui),
         Some("now-playing-panel") => now_playing::show(app, ui),
         _ => {}
     }
@@ -248,6 +253,7 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
             && (app.show_queue_panel
                 || app.show_lyrics_panel
                 || app.show_friends_panel
+                || app.show_jam_panel
                 || now_playing::visible(app)
                 || playlist_mix::visible(app)),
     )

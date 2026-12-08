@@ -791,6 +791,12 @@ pub fn autostart() -> fastframe_autostart::Autostart {
 }
 
 pub enum Command {
+    SetNewBackend(bool),
+    SearchDiscovery {
+        source: crate::discovery::Source,
+        query: String,
+        serial: u64,
+    },
     SearchMusicVideos {
         query: String,
         serial: u64,
@@ -1116,6 +1122,10 @@ pub struct LyricsRequest {
 }
 
 pub enum Event {
+    Discovery {
+        serial: u64,
+        result: Result<Vec<crate::discovery::DiscoveryItem>, String>,
+    },
     MusicVideos {
         serial: u64,
         result: Result<Vec<crate::music_videos::VideoResult>, String>,
@@ -1936,6 +1946,7 @@ impl Command {
         matches!(
             self,
             Self::SetLocalLibrary { .. }
+                | Self::SetNewBackend(_)
                 | Self::ListPrivateMusic
                 | Self::ImportPrivateMusic { .. }
                 | Self::ImportPrivateLink(_)
@@ -2478,6 +2489,7 @@ impl Worker {
                         | Command::SignOut
                         | Command::CancelSignIn
                         | Command::SetLocalLibrary { .. }
+                        | Command::SetNewBackend(_)
                         | Command::Shutdown
                 )
             {
@@ -2485,6 +2497,7 @@ impl Worker {
                 continue;
             }
             match command {
+                Command::SetNewBackend(enabled) => self.api.set_new_backend(enabled),
                 Command::SetLocalLibrary {
                     enabled,
                     restore,
@@ -2897,6 +2910,20 @@ impl Worker {
                             ))
                         }
                     }
+                }
+                Command::SearchDiscovery {
+                    source,
+                    query,
+                    serial,
+                } => {
+                    let http = self.http.clone();
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::spawn(async move {
+                        let result = crate::discovery::search(&http, source, &query).await;
+                        let _ = events.send(Event::Discovery { serial, result });
+                        waker.wake();
+                    });
                 }
                 Command::SearchMusicVideos { query, serial } => {
                     let http = self.http.clone();
@@ -5712,9 +5739,9 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         }
         ApiRequest::ArtistTopTracks { .. } => Operation::ArtistTopTracks,
         ApiRequest::RelatedArtists { .. } => Operation::RelatedArtists,
-        ApiRequest::Recommendations { .. } => Operation::UnsupportedDevelopmentMode,
+        ApiRequest::Recommendations { .. } => Operation::Recommendations,
+        ApiRequest::ArtistAlbums { .. } => Operation::ArtistDiscography,
         ApiRequest::Artist { .. }
-        | ApiRequest::ArtistAlbums { .. }
         | ApiRequest::Album { .. }
         | ApiRequest::AlbumTracks { .. }
         | ApiRequest::AlbumQueueTracks { .. }
@@ -6981,6 +7008,12 @@ async fn over_session(
             SessionRead::ArtistTop { id } => SessionAnswer::ArtistTop(settle(
                 session_reads::artist_top_tracks(session, id).await,
             )?),
+            SessionRead::Recommendations { tracks, artists } => SessionAnswer::Recommendations(
+                settle(session_reads::recommendations(session, tracks, artists).await)?,
+            ),
+            SessionRead::ArtistAlbums { id, groups, offset } => SessionAnswer::ArtistAlbums(
+                settle(session_reads::artist_albums(session, id, groups, offset).await)?,
+            ),
             SessionRead::RelatedArtists { id } => SessionAnswer::RelatedArtists(settle(
                 session_reads::related_artists(session, web?, id).await,
             )?),
@@ -7002,11 +7035,20 @@ async fn over_session(
 /// where the session serves the operation.
 #[derive(Debug, PartialEq)]
 enum SessionRead<'a> {
+    Recommendations {
+        tracks: &'a [String],
+        artists: &'a [String],
+    },
     RelatedArtists {
         id: &'a str,
     },
     ArtistTop {
         id: &'a str,
+    },
+    ArtistAlbums {
+        id: &'a str,
+        groups: &'a str,
+        offset: u32,
     },
     Header {
         id: &'a str,
@@ -7028,8 +7070,21 @@ enum SessionRead<'a> {
 
 fn session_read(request: &ApiRequest) -> Option<SessionRead<'_>> {
     Some(match request {
+        ApiRequest::Recommendations {
+            seed_tracks,
+            seed_artists,
+            ..
+        } => SessionRead::Recommendations {
+            tracks: seed_tracks,
+            artists: seed_artists,
+        },
         ApiRequest::RelatedArtists { id } => SessionRead::RelatedArtists { id },
         ApiRequest::ArtistTopTracks { id, .. } => SessionRead::ArtistTop { id },
+        ApiRequest::ArtistAlbums { id, groups, offset } => SessionRead::ArtistAlbums {
+            id,
+            groups,
+            offset: *offset,
+        },
         ApiRequest::Playlist { id, .. } => SessionRead::Header { id },
         ApiRequest::PlaylistItems { id, offset, .. } => SessionRead::Rows {
             id,
@@ -7052,8 +7107,10 @@ fn session_read(request: &ApiRequest) -> Option<SessionRead<'_>> {
 /// What the session read: artist cards or tracks, a playlist's header,
 /// a page of its rows, or the whole playlist library.
 enum SessionAnswer {
+    Recommendations(ApiResult<Vec<Track>>),
     RelatedArtists(ApiResult<Vec<Artist>>),
     ArtistTop(ApiResult<Vec<Track>>),
+    ArtistAlbums(ApiResult<Page<Album>>),
     Header(Box<ApiResult<Playlist>>),
     Rows(ApiResult<Page<PlaylistItem>>),
     ImportedSongs(ApiResult<Vec<Track>>),
@@ -7064,6 +7121,13 @@ enum SessionAnswer {
 /// offset, and generation so the app matches it to the page that asked.
 fn session_response(request: &ApiRequest, answer: SessionAnswer) -> Option<ApiResponse> {
     Some(match (request, answer) {
+        (
+            ApiRequest::Recommendations { generation, .. },
+            SessionAnswer::Recommendations(result),
+        ) => ApiResponse::Recommendations {
+            generation: *generation,
+            result,
+        },
         (ApiRequest::FindPlaylistSongs { serial, .. }, SessionAnswer::ImportedSongs(result)) => {
             ApiResponse::PlaylistSongsFound {
                 serial: *serial,
@@ -7080,6 +7144,14 @@ fn session_response(request: &ApiRequest, answer: SessionAnswer) -> Option<ApiRe
             ApiResponse::ArtistTopTracks {
                 id: id.clone(),
                 generation: *generation,
+                result,
+            }
+        }
+        (ApiRequest::ArtistAlbums { id, groups, offset }, SessionAnswer::ArtistAlbums(result)) => {
+            ApiResponse::ArtistAlbums {
+                id: id.clone(),
+                groups: groups.clone(),
+                offset: *offset,
                 result,
             }
         }
@@ -10484,6 +10556,47 @@ mod session_tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn recommendation_session_response_preserves_generation() {
+        let request = ApiRequest::Recommendations {
+            seed_tracks: vec!["track1".into()],
+            seed_artists: vec![],
+            generation: 42,
+        };
+        assert!(
+            matches!(session_read(&request), Some(SessionRead::Recommendations { tracks, artists }) if tracks.len() == 1 && artists.is_empty())
+        );
+        assert!(matches!(
+            session_response(&request, SessionAnswer::Recommendations(Ok(vec![]))),
+            Some(ApiResponse::Recommendations {
+                generation: 42,
+                result: Ok(_)
+            })
+        ));
+    }
+
+    #[test]
+    fn artist_discography_preserves_filter_and_offset() {
+        let api = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
+        let request = ApiRequest::ArtistAlbums {
+            id: "artist1".into(),
+            groups: "single".into(),
+            offset: 0,
+        };
+        assert_eq!(operation_for(&api, &request), Operation::ArtistDiscography);
+        assert_eq!(
+            session_read(&request),
+            Some(SessionRead::ArtistAlbums {
+                id: "artist1",
+                groups: "single",
+                offset: 0
+            })
+        );
+        assert!(
+            matches!(session_response(&request, SessionAnswer::ArtistAlbums(Ok(Page::whole(Vec::new())))), Some(ApiResponse::ArtistAlbums { id, groups, offset: 0, result: Ok(_) }) if id == "artist1" && groups == "single")
+        );
     }
 
     /// The session reads the library whole, so its answer to any page of a

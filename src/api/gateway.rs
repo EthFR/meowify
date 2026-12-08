@@ -1,5 +1,8 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{
+    Arc, Mutex, RwLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use super::ApiSource;
 use super::client::{ApiClient, ApiError, NetActivity, TokenProvider};
@@ -93,6 +96,8 @@ pub enum Operation {
     CatalogSearch,
     Catalog,
     ArtistTopTracks,
+    ArtistDiscography,
+    Recommendations,
     RelatedArtists,
     PlaylistMetadata(PlaylistAccess),
     PlaylistItems(PlaylistAccess),
@@ -105,7 +110,13 @@ pub enum Operation {
 /// no personal app may read, and the account's own when it has no personal
 /// app. A personal app keeps its own playlists, which it reads quickly and
 /// with every field.
-fn session_serves(operation: Operation, personal_ready: bool) -> bool {
+fn session_serves(operation: Operation, personal_ready: bool, new_backend: bool) -> bool {
+    if matches!(
+        operation,
+        Operation::ArtistDiscography | Operation::Recommendations
+    ) {
+        return new_backend;
+    }
     if matches!(
         operation,
         Operation::ArtistTopTracks | Operation::RelatedArtists
@@ -128,6 +139,7 @@ fn plan(operation: Operation, personal_ready: bool) -> ApiSource {
         | PlaylistSearch
         | ArtistTopTracks
         | RelatedArtists
+        | Recommendations
         | UnsupportedDevelopmentMode => ApiSource::Shared,
         PlaylistMetadata(PlaylistAccess::External | PlaylistAccess::Unknown)
         | PlaylistItems(PlaylistAccess::External | PlaylistAccess::Unknown)
@@ -135,11 +147,13 @@ fn plan(operation: Operation, personal_ready: bool) -> ApiSource {
         PlaylistMetadata(_) | PlaylistItems(_) | PlaylistMutation(_) if personal_ready => {
             ApiSource::Personal
         }
-        Playback | UserData | PlaylistCreation | Catalog | CatalogSearch if personal_ready => {
+        Playback | UserData | PlaylistCreation | Catalog | CatalogSearch | ArtistDiscography
+            if personal_ready =>
+        {
             ApiSource::Personal
         }
-        Playback | UserData | PlaylistCreation | Catalog | CatalogSearch | PlaylistMetadata(_)
-        | PlaylistItems(_) | PlaylistMutation(_) => ApiSource::Shared,
+        Playback | UserData | PlaylistCreation | Catalog | CatalogSearch | ArtistDiscography
+        | PlaylistMetadata(_) | PlaylistItems(_) | PlaylistMutation(_) => ApiSource::Shared,
     }
 }
 
@@ -193,6 +207,7 @@ pub struct ApiGateway {
     shared: Session,
     personal: Session,
     playlist_access: Mutex<HashMap<PlaylistId, PlaylistAccess>>,
+    new_backend: AtomicBool,
 }
 
 impl ApiGateway {
@@ -202,6 +217,7 @@ impl ApiGateway {
             shared: Session::new(http.clone(), activity.clone(), ApiProfile::SHARED),
             personal: Session::new(http, activity, ApiProfile::PERSONAL),
             playlist_access: Mutex::new(HashMap::new()),
+            new_backend: AtomicBool::new(false),
         }
     }
 
@@ -409,7 +425,15 @@ impl ApiGateway {
 
     /// Whether the streaming session, when up, should answer an operation.
     pub fn session_serves(&self, operation: Operation) -> bool {
-        session_serves(operation, self.personal_ready())
+        session_serves(
+            operation,
+            self.personal_ready(),
+            self.new_backend.load(Ordering::Relaxed),
+        )
+    }
+
+    pub fn set_new_backend(&self, enabled: bool) {
+        self.new_backend.store(enabled, Ordering::Relaxed);
     }
 
     pub fn playlist_access(&self, id: &str) -> PlaylistAccess {
@@ -565,7 +589,7 @@ mod tests {
                 false,
             ),
         ] {
-            assert!(session_serves(operation, personal), "{operation:?}");
+            assert!(session_serves(operation, personal, false), "{operation:?}");
         }
         for (operation, personal) in [
             (Operation::PlaylistItems(PlaylistAccess::Owned), true),
@@ -577,7 +601,7 @@ mod tests {
             (Operation::Catalog, false),
             (Operation::PlaylistLibrary, false),
         ] {
-            assert!(!session_serves(operation, personal), "{operation:?}");
+            assert!(!session_serves(operation, personal, false), "{operation:?}");
         }
     }
 
@@ -610,7 +634,7 @@ mod tests {
     fn artist_popular_tracks_can_use_the_playback_session_with_or_without_personal_access() {
         let gateway = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
         assert!(gateway.session_serves(Operation::ArtistTopTracks));
-        assert!(session_serves(Operation::ArtistTopTracks, true));
+        assert!(session_serves(Operation::ArtistTopTracks, true, false));
         assert_eq!(
             plan(Operation::ArtistTopTracks, true),
             ApiSource::Shared,
@@ -619,9 +643,43 @@ mod tests {
     }
 
     #[test]
+    fn new_backend_switch_is_live_and_does_not_disable_existing_routes() {
+        let gateway = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
+        assert!(!gateway.session_serves(Operation::Recommendations));
+        gateway.set_new_backend(true);
+        assert!(gateway.session_serves(Operation::Recommendations));
+        assert!(gateway.session_serves(Operation::ArtistDiscography));
+        gateway.set_new_backend(false);
+        assert!(!gateway.session_serves(Operation::ArtistDiscography));
+        assert!(gateway.session_serves(Operation::ArtistTopTracks));
+    }
+
+    #[test]
+    fn artist_discography_prefers_session_and_retains_catalogue_fallback() {
+        for personal in [false, true] {
+            assert!(!session_serves(
+                Operation::ArtistDiscography,
+                personal,
+                false
+            ));
+            assert!(session_serves(Operation::ArtistDiscography, personal, true));
+            assert!(!session_serves(Operation::Recommendations, personal, false));
+            assert!(session_serves(Operation::Recommendations, personal, true));
+            assert_eq!(
+                plan(Operation::Recommendations, personal),
+                ApiSource::Shared
+            );
+            assert_eq!(
+                plan(Operation::ArtistDiscography, personal),
+                plan(Operation::Catalog, personal)
+            );
+        }
+    }
+
+    #[test]
     fn related_artists_prefer_the_session_and_keep_the_shared_fallback() {
         for personal in [false, true] {
-            assert!(session_serves(Operation::RelatedArtists, personal));
+            assert!(session_serves(Operation::RelatedArtists, personal, false));
             assert_eq!(plan(Operation::RelatedArtists, personal), ApiSource::Shared);
         }
     }

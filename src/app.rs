@@ -668,6 +668,9 @@ pub struct App {
     pub(crate) video_serial: u64,
     pub(crate) video_results: Loadable<Vec<crate::music_videos::VideoResult>>,
     pub(crate) dna_query: String,
+    pub(crate) discovery_serial: u64,
+    pub(crate) discovery_results: Loadable<Vec<crate::discovery::DiscoveryItem>>,
+    pub(crate) discovery_source: crate::discovery::Source,
     pub(crate) dna_serial: u64,
     pub(crate) dna_result: Loadable<crate::song_dna::SongDna>,
     pub playlist_pages: HashMap<String, PlaylistPage>,
@@ -775,6 +778,7 @@ pub struct App {
     /// Friend activity takes the right panel's place, so at most one of the
     /// Queue, Lyrics and Friend activity is open.
     pub show_friends_panel: bool,
+    pub(crate) show_jam_panel: bool,
     /// What friends last played. A refresh keeps the last answer on screen.
     pub friends: Loadable<Vec<crate::session_reads::FriendActivity>>,
     friends_in_flight: bool,
@@ -1288,6 +1292,7 @@ impl App {
             waker.clone(),
             options.restore_sign_in && !settings.local_library_mode,
         );
+        backend.send(Command::SetNewBackend(settings.new_backend));
         if settings.local_library_mode {
             backend.set_local_library(true, options.restore_sign_in, false);
             settings.winamp_window = false;
@@ -1525,6 +1530,9 @@ impl App {
             video_serial: 0,
             video_results: Loadable::NotLoaded,
             dna_query: String::new(),
+            discovery_serial: 0,
+            discovery_results: Loadable::NotLoaded,
+            discovery_source: Default::default(),
             dna_serial: 0,
             dna_result: Loadable::NotLoaded,
             playlist_pages: HashMap::new(),
@@ -1595,6 +1603,7 @@ impl App {
             show_focus_lyrics: false,
             show_lyrics_panel: false,
             show_friends_panel: false,
+            show_jam_panel: false,
             friends: Loadable::NotLoaded,
             friends_in_flight: false,
             friends_fetched_at: None,
@@ -3162,6 +3171,11 @@ impl App {
                 continue;
             }
             match event {
+                Event::Discovery { serial, result } => {
+                    if self.settings.new_backend && serial == self.discovery_serial {
+                        self.discovery_results = Loadable::from_result(result);
+                    }
+                }
                 Event::MusicVideos { serial, result } => {
                     if serial == self.video_serial {
                         self.video_results = Loadable::from_result(result);
@@ -7002,6 +7016,12 @@ impl App {
     /// Fills the Home shelves Spotify has not answered for yet.
     fn restore_home(&mut self, cached: HomeSnapshot) {
         let home = &mut self.home;
+        if home.generated_mixes.daily.is_none() {
+            home.generated_mixes.daily = cached.generated_mixes.daily;
+        }
+        if home.generated_mixes.weekly.is_none() {
+            home.generated_mixes.weekly = cached.generated_mixes.weekly;
+        }
         if let Some(recent) = cached.recently_played
             && home.recently_played.get().is_none()
         {
@@ -7109,6 +7129,7 @@ impl App {
         };
         let home = &self.home;
         let snapshot = HomeSnapshot {
+            generated_mixes: home.generated_mixes.clone(),
             recently_played: home.recently_played.get().cloned(),
             top_artists: home.top_artists.get().cloned(),
             top_tracks: home.top_tracks_by_period[0].get().cloned().or_else(|| {
@@ -8950,6 +8971,15 @@ impl App {
         &mut self,
         result: Result<Vec<Track>, crate::api::ApiError>,
     ) {
+        if self.settings.new_backend
+            && let Ok(tracks) = &result
+            && self
+                .home
+                .generated_mixes
+                .update(tracks, jiff::Timestamp::now().as_second())
+        {
+            self.store_home_cache();
+        }
         if result
             .as_ref()
             .is_err_and(|error| matches!(error.status(), Some(403 | 404)))
@@ -13828,6 +13858,7 @@ impl App {
                 | Action::SignOut
                 | Action::ToggleWinampWindow
                 | Action::ToggleFriendsPanel
+                | Action::ToggleJamPanel
         ) {
             // ToggleQueuePanel is deliberately absent: in lyrics fullscreen
             // it flips the queue column instead of leaving the view.
@@ -13851,6 +13882,18 @@ impl App {
             self.supersede_play_search();
         }
         match action {
+            Action::SearchDiscovery { source, query } => {
+                if self.settings.new_backend && !self.offline && !self.settings.local_library_mode {
+                    self.discovery_serial = self.discovery_serial.wrapping_add(1);
+                    self.discovery_source = source;
+                    self.discovery_results = Loadable::Loading;
+                    self.backend.send(Command::SearchDiscovery {
+                        source,
+                        query,
+                        serial: self.discovery_serial,
+                    });
+                }
+            }
             Action::SearchMusicVideos(query) => {
                 if !self.offline && !self.settings.local_library_mode {
                     self.video_serial = self.video_serial.wrapping_add(1);
@@ -14221,6 +14264,7 @@ impl App {
                 self.show_queue_panel = false;
                 self.show_lyrics_panel = false;
                 self.show_friends_panel = false;
+                self.show_jam_panel = false;
             }
             Action::ClosePlaylistMix => self.mix_panel = None,
             Action::SetPlaylistMix { id, settings } => {
@@ -14989,6 +15033,10 @@ impl App {
             Action::SignOut => {
                 self.backend.send(Command::SignOut);
                 self.show_friends_panel = false;
+                self.show_jam_panel = false;
+                ctx.data_mut(|data| {
+                    data.remove::<String>(egui::Id::new(crate::ui::jam::INVITE_ID));
+                });
                 self.video_serial = self.video_serial.wrapping_add(1);
                 self.dna_serial = self.dna_serial.wrapping_add(1);
                 self.video_query.clear();
@@ -15084,6 +15132,10 @@ impl App {
                         self.leave_lyrics_fullscreen(ctx);
                     }
                     self.focus_until = None;
+                    self.show_jam_panel = false;
+                    ctx.data_mut(|data| {
+                        data.remove::<String>(egui::Id::new(crate::ui::jam::INVITE_ID));
+                    });
                     self.local_ready = false;
                     self.show_mini_player = false;
                     self.show_mini_queue = false;
@@ -15254,11 +15306,13 @@ impl App {
                 if self.show_queue_panel
                     || self.show_lyrics_panel
                     || self.show_friends_panel
+                    || self.show_jam_panel
                     || self.mix_panel.is_some()
                 {
                     self.show_queue_panel = false;
                     self.show_lyrics_panel = false;
                     self.show_friends_panel = false;
+                    self.show_jam_panel = false;
                     self.mix_panel = None;
                     self.show_now_playing_panel = true;
                 } else {
@@ -15272,6 +15326,7 @@ impl App {
                 if self.show_queue_panel {
                     self.show_lyrics_panel = false;
                     self.show_friends_panel = false;
+                    self.show_jam_panel = false;
                     self.refresh_queue(true);
                 }
             }
@@ -15282,6 +15337,7 @@ impl App {
                 if self.show_lyrics_panel {
                     self.show_queue_panel = false;
                     self.show_friends_panel = false;
+                    self.show_jam_panel = false;
                     self.lyrics_following = true;
                     self.request_lyrics();
                 }
@@ -15293,8 +15349,20 @@ impl App {
                 if self.show_friends_panel {
                     self.show_queue_panel = false;
                     self.show_lyrics_panel = false;
+                    self.show_jam_panel = false;
                     self.refresh_friends();
                 }
+            }
+            Action::ToggleJamPanel => {
+                self.show_jam_panel = !self.show_jam_panel;
+                if self.show_jam_panel {
+                    self.mix_panel = None;
+                    self.show_queue_panel = false;
+                    self.show_lyrics_panel = false;
+                    self.show_friends_panel = false;
+                    self.leave_lyrics_fullscreen(ctx);
+                }
+                ctx.request_repaint();
             }
             Action::SetLyricsFullscreen(fullscreen) => {
                 if fullscreen && self.lyrics_fullscreen.is_none() {
@@ -15322,6 +15390,7 @@ impl App {
                         self.show_lyrics_panel = true;
                     }
                     self.show_friends_panel = false;
+                    self.show_jam_panel = false;
                     self.lyrics_following = true;
                     self.lyrics_line_shown = None;
                     self.request_lyrics();
@@ -15496,6 +15565,18 @@ impl App {
             }
             Action::OpenThemesFolder => {
                 self.backend.send(Command::OpenThemesFolder);
+            }
+            Action::SetNewBackend(enabled) => {
+                if self.settings.new_backend != enabled {
+                    self.settings.new_backend = enabled;
+                    self.backend.send(Command::SetNewBackend(enabled));
+                    self.mark_settings_dirty();
+                    self.discovery_serial = self.discovery_serial.wrapping_add(1);
+                    self.discovery_results = Loadable::NotLoaded;
+                    // Refresh the next time Home opens, even if its old cache is fresh.
+                    self.home.loaded_at = None;
+                    self.home.generation = self.home.generation.wrapping_add(1);
+                }
             }
             Action::SettingsChanged => {
                 self.settings_dirty = true;
@@ -15689,6 +15770,16 @@ impl App {
                             break;
                         }
                     }
+                }
+            }
+            Action::OpenJamInvite(invite) => {
+                // Validate at dispatch too, and never put invitation tokens in logs.
+                if let Some(url) = crate::link::jam_invitation(&invite) {
+                    std::thread::spawn(move || {
+                        if crate::opener::open(url.as_str()).is_err() {
+                            log::warn!("unable to open Spotify Jam invitation");
+                        }
+                    });
                 }
             }
             Action::OpenUrl(url) => {
@@ -26800,6 +26891,27 @@ mod tests {
         assert!(app.show_friends_panel && !app.show_lyrics_panel);
         app.apply(Action::ToggleFriendsPanel, &ctx);
         assert!(!app.show_friends_panel && !app.show_queue_panel && !app.show_lyrics_panel);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn jam_panel_swaps_with_other_playback_panels() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("jam-panel-swap");
+        app.show_queue_panel = true;
+        app.apply(Action::ToggleJamPanel, &ctx);
+        assert!(app.show_jam_panel && !app.show_queue_panel);
+        app.apply(Action::ToggleFriendsPanel, &ctx);
+        assert!(app.show_friends_panel && !app.show_jam_panel);
+        app.apply(Action::ToggleJamPanel, &ctx);
+        app.apply(Action::ToggleNowPlayingPanel, &ctx);
+        assert!(app.show_now_playing_panel && !app.show_jam_panel);
+        app.apply(Action::ToggleJamPanel, &ctx);
+        app.apply(Action::ToggleLyricsPanel, &ctx);
+        assert!(app.show_lyrics_panel && !app.show_jam_panel);
+        app.apply(Action::ToggleJamPanel, &ctx);
+        app.apply(Action::ToggleJamPanel, &ctx);
+        assert!(!app.show_jam_panel);
         app.backend.shutdown();
     }
 

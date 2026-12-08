@@ -497,10 +497,13 @@ fn draw_widget(
             }
         }
         NowPlayingWidget::Jam => {
-            if widget_button(app, ui, Icon::Users, &gettext(locale, "Spotify Jam guide")) {
-                app.actions.push(Action::OpenUrl(
-                    "https://support.spotify.com/us/article/jam/".into(),
-                ));
+            if widget_button(
+                app,
+                ui,
+                Icon::Users,
+                &gettext(locale, "Open Party / Jam panel"),
+            ) {
+                app.actions.push(Action::ToggleJamPanel);
             }
         }
         NowPlayingWidget::Mix => {

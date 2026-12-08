@@ -122,6 +122,7 @@ impl App {
             return;
         }
         if self.settings.smart_shuffle_v2
+            && !self.settings.new_backend
             && self.smart_shuffle.search.is_none()
             && self.smart_shuffle.searched.as_deref() != Some(now.uri.as_str())
             && now.uri.starts_with("spotify:track:")
@@ -137,7 +138,7 @@ impl App {
             return;
         }
         let favorite = self.smart_shuffle_favorite(now);
-        if !now.local {
+        if !now.local && !(self.settings.new_backend && self.local.connected) {
             if let Some(artist) = favorite
                 .and_then(|track| track.artists.first())
                 .map(|artist| artist.name.clone())
@@ -206,7 +207,7 @@ impl App {
         let Some(now) = self.now_playing_live() else {
             return;
         };
-        if !now.local || !self.smart_shuffle_can_suggest(&now) {
+        if (!now.local && !self.settings.new_backend) || !self.smart_shuffle_can_suggest(&now) {
             return;
         }
         let suggestion = self
@@ -280,7 +281,7 @@ impl App {
         if self.smart_shuffle.search != Some(serial) {
             return;
         }
-        if !self.settings.smart_shuffle_v2 {
+        if !self.settings.smart_shuffle_v2 || self.settings.new_backend {
             self.smart_shuffle.search = None;
             self.smart_shuffle_top_tracks_ready();
             return;

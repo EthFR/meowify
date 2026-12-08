@@ -740,6 +740,7 @@ pub struct HomeData {
     pub top_songs_by_period_loading: [bool; 3],
     pub top_songs_by_period_complete: [bool; 3],
     pub recommendations: Loadable<Vec<Track>>,
+    pub generated_mixes: crate::discovery::GeneratedMixes,
     pub made_for_you: Loadable<Vec<Playlist>>,
     /// Whether the displayed cards came from the personalized session route.
     pub made_for_you_personalized: bool,
@@ -796,6 +797,7 @@ pub enum BackgroundActivity {
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct HomeSnapshot {
+    pub generated_mixes: crate::discovery::GeneratedMixes,
     /// `None` for a shelf Spotify had not answered for, so it loads again
     /// at the next start instead of showing as empty.
     pub recently_played: Option<Vec<PlayHistory>>,
@@ -1442,7 +1444,12 @@ pub enum Action {
     },
     /// Open a web page in the browser.
     OpenUrl(String),
+    OpenJamInvite(String),
     SearchMusicVideos(String),
+    SearchDiscovery {
+        source: crate::discovery::Source,
+        query: String,
+    },
     LookupSongDna(String),
     /// Read page metadata after drawing, with the existing per-URI retry guard.
     RequestPlayCounts(String),
@@ -1553,6 +1560,7 @@ pub enum Action {
     ToggleFocusLyrics,
     /// Show or hide what friends are listening to, in the right panel.
     ToggleFriendsPanel,
+    ToggleJamPanel,
     SetLyricsFullscreen(bool),
     LyricsLineShown(Option<usize>),
     FollowLyrics,
@@ -1565,6 +1573,7 @@ pub enum Action {
     DownloadUpdate,
     InstallUpdate,
     SettingsChanged,
+    SetNewBackend(bool),
     /// Saves the Spotify web session token AI playlists are made with. An
     /// empty value forgets it.
     SetTheme(crate::settings::ThemeChoice),

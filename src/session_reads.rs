@@ -111,6 +111,127 @@ fn related_artist_headers(body: &serde_json::Value) -> Result<Vec<Artist>, Failu
     Ok(found)
 }
 
+/// Discography from librespot's artist release groups and batched album
+/// metadata. A missing or unreadable row falls back instead of silently
+/// dropping releases or altering pagination.
+pub async fn artist_albums(
+    session: &Session,
+    id: &str,
+    groups: &str,
+    offset: u32,
+) -> Result<Page<Album>, Failure> {
+    use librespot_metadata::Metadata as _;
+    let retry = || Failure::Retry(anyhow::anyhow!("incomplete artist discography metadata"));
+    if offset != 0 {
+        return Err(retry());
+    }
+    let uri = SpotifyUri::Artist {
+        id: SpotifyId::from_base62(id)?,
+    };
+    let artist = SessionArtist::get(session, &uri).await?;
+    let mut releases = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for group in groups.split(',') {
+        let entries: Vec<_> = match group {
+            "album" => artist.albums_current().collect(),
+            "single" => artist.singles_current().collect(),
+            "compilation" => artist.compilations_current().collect(),
+            "appears_on" => artist.appears_on_albums_current().collect(),
+            _ => return Err(retry()),
+        };
+        for uri in entries {
+            if seen.insert(uri.to_uri()) {
+                releases.push((uri.to_uri(), group));
+            }
+        }
+    }
+    // Only return a complete bounded list. Never join a session page to a
+    // Web API page: their ordering and release variants can differ.
+    if !complete_discography(offset, releases.len()) {
+        return Err(retry());
+    }
+    let selected = releases;
+    let mut request = BatchedEntityRequest::new();
+    for (uri, _) in &selected {
+        request.entity_request.push(EntityRequest {
+            entity_uri: uri.clone(),
+            query: vec![ExtensionQuery {
+                extension_kind: EnumOrUnknown::new(ExtensionKind::ALBUM_V4),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    }
+    let response = session.spclient().get_extended_metadata(request).await?;
+    let mut found = HashMap::new();
+    for array in response.extended_metadata {
+        if array.extension_kind.enum_value() != Ok(ExtensionKind::ALBUM_V4) {
+            continue;
+        }
+        if !matches!(array.header.provider_error_status, 0 | 200) {
+            return Err(retry());
+        }
+        for data in array.extension_data {
+            if !matches!(data.header.status_code, 0 | 200) {
+                return Err(retry());
+            }
+            let bytes = &data.extension_data.as_ref().ok_or_else(retry)?.value;
+            let raw = librespot_protocol::metadata::Album::parse_from_bytes(bytes)
+                .map_err(|_| retry())?;
+            let typed = SessionAlbum::try_from(&raw)?;
+            let mut item = album(typed.clone());
+            if item.name.is_empty() || item.uri != data.entity_uri {
+                return Err(retry());
+            }
+            item.album_type = Some(
+                match typed.album_type {
+                    librespot_metadata::album::AlbumType::ALBUM => "album",
+                    librespot_metadata::album::AlbumType::SINGLE => "single",
+                    librespot_metadata::album::AlbumType::COMPILATION => "compilation",
+                    librespot_metadata::album::AlbumType::EP => "single",
+                    _ => return Err(retry()),
+                }
+                .to_owned(),
+            );
+            item.total_tracks = u32::try_from(typed.tracks().count())
+                .ok()
+                .filter(|count| *count > 0);
+            item.popularity = raw
+                .has_popularity()
+                .then(|| typed.popularity.clamp(0, 100) as u8);
+            if let Some(date) = raw.date.as_ref() {
+                item.release_date = if date.has_year() && date.has_day() && date.has_month() {
+                    Some(format!(
+                        "{:04}-{:02}-{:02}",
+                        date.year(),
+                        date.month(),
+                        date.day()
+                    ))
+                } else if date.has_year() && date.has_month() {
+                    Some(format!("{:04}-{:02}", date.year(), date.month()))
+                } else if date.has_year() {
+                    Some(format!("{:04}", date.year()))
+                } else {
+                    None
+                };
+            }
+            found.insert(data.entity_uri, item);
+        }
+    }
+    let mut items = Vec::with_capacity(selected.len());
+    for (uri, group) in selected {
+        let mut item = found.remove(&uri).ok_or_else(retry)?;
+        item.album_group = Some(group.to_owned());
+        items.push(item);
+    }
+    items.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+    Ok(Page::whole(items))
+}
+
+fn complete_discography(offset: u32, count: usize) -> bool {
+    offset == 0 && (1..=50).contains(&count)
+}
+
 /// Popular tracks in the playback account's market, retaining Spotify's ranking.
 pub async fn artist_top_tracks(session: &Session, id: &str) -> Result<Vec<Track>, Failure> {
     use librespot_metadata::Metadata as _;
@@ -154,6 +275,7 @@ fn artist_top_track_uris(top_tracks: &CountryTopTracks, country: &str) -> Option
         .iter()
         .find(|top| top.country == country)
         .or_else(|| top_tracks.iter().find(|top| top.country == "ZZ"))
+        .or_else(|| top_tracks.iter().find(|top| top.country.is_empty()))
         .map(|top| top.tracks.iter().take(10).cloned().collect())
 }
 
@@ -1018,6 +1140,106 @@ pub async fn station(session: &Session, station: &str) -> anyhow::Result<Vec<Tra
             Failure::Retry(error) => error,
         })?;
     Ok(resolved_station(&uris, &found))
+}
+
+/// Build discovery recommendations from Spotify's existing radio resolver.
+/// This is a radio-derived mix, not Spotify's discontinued recommendation API.
+pub async fn recommendations(
+    session: &Session,
+    track_ids: &[String],
+    artist_ids: &[String],
+) -> Result<Vec<Track>, Failure> {
+    let seeds = recommendation_seeds(track_ids, artist_ids);
+    let mut stations = Vec::new();
+    // Bound work on the shared background session and allow one failed station
+    // without discarding successful results from the others.
+    for seed in seeds.iter().take(3) {
+        let Some(uri) = crate::util::station_uri(seed) else {
+            continue;
+        };
+        if let Ok(Ok(tracks)) =
+            tokio::time::timeout(std::time::Duration::from_secs(8), station(session, &uri)).await
+        {
+            stations.push(tracks);
+        }
+    }
+    let tracks = merge_recommendation_stations(&seeds, stations, 20);
+    if tracks.is_empty() {
+        return Err(Failure::Retry(anyhow::anyhow!(
+            "no usable radio recommendations"
+        )));
+    }
+    Ok(tracks)
+}
+
+fn recommendation_seeds(track_ids: &[String], artist_ids: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    track_ids
+        .iter()
+        .map(|id| ("track", id))
+        .chain(artist_ids.iter().map(|id| ("artist", id)))
+        .filter(|(_, id)| SpotifyId::from_base62(id).is_ok())
+        .map(|(kind, id)| format!("spotify:{kind}:{id}"))
+        .filter(|uri| seen.insert(uri.clone()))
+        .collect()
+}
+
+fn merge_recommendation_stations(
+    seeds: &[String],
+    stations: Vec<Vec<Track>>,
+    limit: usize,
+) -> Vec<Track> {
+    let mut seen: BTreeSet<String> = seeds.iter().cloned().collect();
+    let mut stations: Vec<_> = stations.into_iter().map(Vec::into_iter).collect();
+    let mut tracks = Vec::new();
+    while tracks.len() < limit {
+        let mut advanced = false;
+        for station in &mut stations {
+            if let Some(track) = station.next() {
+                advanced = true;
+                if !track.is_local
+                    && track.is_playable != Some(false)
+                    && track.uri.starts_with("spotify:track:")
+                    && seen.insert(track.uri.clone())
+                {
+                    tracks.push(track);
+                    if tracks.len() == limit {
+                        break;
+                    }
+                }
+            }
+        }
+        if !advanced {
+            break;
+        }
+    }
+    tracks
+}
+
+#[cfg(test)]
+#[test]
+fn recommendations_interleave_and_remove_seeds_duplicates_and_unplayable() {
+    let track = |id: &str| Track {
+        uri: format!("spotify:track:{id}"),
+        ..Default::default()
+    };
+    let mut blocked = track("blocked");
+    blocked.is_playable = Some(false);
+    let results = merge_recommendation_stations(
+        &["spotify:track:seed".into()],
+        vec![
+            vec![track("seed"), track("a"), track("b")],
+            vec![track("c"), track("a"), blocked],
+        ],
+        20,
+    );
+    assert_eq!(
+        results
+            .into_iter()
+            .map(|track| track.uri)
+            .collect::<Vec<_>>(),
+        ["spotify:track:c", "spotify:track:a", "spotify:track:b"]
+    );
 }
 
 /// The station's songs, with its song seed first, or an error when Spotify
@@ -2083,6 +2305,14 @@ fn iso8601(timestamp_ms: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn session_discography_never_mixes_partial_pages_with_web_api() {
+        assert!(super::complete_discography(0, 1));
+        assert!(super::complete_discography(0, 50));
+        assert!(!super::complete_discography(0, 0));
+        assert!(!super::complete_discography(0, 51));
+        assert!(!super::complete_discography(50, 1));
+    }
 
     #[test]
     fn only_queue_entries_without_a_name_are_looked_up() {
@@ -2353,6 +2583,14 @@ mod tests {
             Some(ranked[..10].to_vec())
         );
         assert_eq!(artist_top_track_uris(&lists, "HU"), Some(vec![world]));
+        let global = CountryTopTracks(vec![TopTracks {
+            country: String::new(),
+            tracks: Tracks(ranked.clone()),
+        }]);
+        assert_eq!(
+            artist_top_track_uris(&global, "US"),
+            Some(ranked[..10].to_vec())
+        );
         let only_other_market = CountryTopTracks(vec![TopTracks {
             country: "DE".into(),
             tracks: Tracks(ranked),

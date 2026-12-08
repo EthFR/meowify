@@ -547,7 +547,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         + theme::titlebar_inset(ui.ctx()) as i8
         + super::linux_left_controls_inset(ui.ctx()) as i8;
     let beside = if !app.settings.local_library_mode
-        && (app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel)
+        && (app.show_queue_panel
+            || app.show_lyrics_panel
+            || app.show_friends_panel
+            || app.show_jam_panel)
     {
         theme::SIDE_PANEL_MIN_WIDTH
     } else {

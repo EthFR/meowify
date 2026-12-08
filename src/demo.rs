@@ -4613,7 +4613,7 @@ mod tests {
         let positions = |app: &mut App| {
             accessible_frame(&ctx, app, vec![]);
             let tree = accessible_frame(&ctx, app, vec![]);
-            ["Find music video / Song DNA", "Spotify Jam guide"].map(|label| {
+            ["Find music video / Song DNA", "Open Party / Jam panel"].map(|label| {
                 tree.nodes
                     .iter()
                     .find(|(_, node)| node.label() == Some(label))

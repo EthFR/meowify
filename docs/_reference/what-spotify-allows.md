@@ -93,6 +93,11 @@ clients. Spotifast uses its session for:
 - **Artist popular tracks.** The account's market-specific ranking and batched
   track details, with the Web API as fallback when the session cannot
   supply them. This uses librespot's existing metadata support.
+- **Experimental artist discography and Home recommendations.** The New Backend
+  experiment uses bounded release metadata batches and the existing radio
+  resolver, respectively, before the Web API. It does not restore Spotify's
+  discontinued recommendation endpoint. Remote Smart Shuffle can also use
+  the radio suggestions when the playback session is connected.
 - **Related artists** through the private `queryArtistRelated` request used by
   Spotify's own clients, with the session's Login5 bearer and client token.
   It uses the configured HTTP transport and falls back to the Web API, which

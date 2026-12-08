@@ -1902,6 +1902,16 @@ pub(super) fn spotify_social_menu(ui: &mut Ui, app: &mut App, uri: Option<&str>)
         Some(Icon::Users),
         &gettext(locale, "Spotify Jam & Messages"),
         |ui| {
+            if menu_item(
+                ui,
+                &palette,
+                Some(Icon::Users),
+                &gettext(locale, "Open Party / Jam panel"),
+            ) {
+                if !app.show_jam_panel {
+                    app.actions.push(Action::ToggleJamPanel);
+                }
+            }
             let label = if uri.is_some() {
                 "Open item in Spotify"
             } else {
@@ -1938,7 +1948,7 @@ pub(super) fn spotify_social_menu(ui: &mut Ui, app: &mut App, uri: Option<&str>)
                 .clicked()
                 && let Some(invite_url) = invite_url
             {
-                app.actions.push(Action::OpenUrl(invite_url.into()));
+                app.actions.push(Action::OpenJamInvite(invite_url.into()));
                 invite.clear();
                 ui.close();
             }

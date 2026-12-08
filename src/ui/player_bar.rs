@@ -548,6 +548,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             && !app.show_queue_panel
             && !app.show_lyrics_panel
             && !app.show_friends_panel
+            && !app.show_jam_panel
             && app.mix_panel.is_none();
         if theme::icon_button(
             &mut toggle_ui,
@@ -1327,6 +1328,24 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(super::widgets::menu_frame(&palette))
         .show(|ui| super::lyrics::compact_card(app, ui, now));
+    let left = ui.min_rect().left() - EXTRA_CONTROL_WIDTH;
+    if left - transport_right >= TRANSPORT_GAP
+        && theme::icon_button(
+            ui,
+            Icon::Headphones,
+            18.0,
+            if app.show_jam_panel {
+                palette.accent
+            } else {
+                palette.secondary
+            },
+            palette.text,
+            &gettext(app.locale, "Party / Jam"),
+        )
+        .clicked()
+    {
+        app.actions.push(Action::ToggleJamPanel);
+    }
     // The Listening activity button is the first to go in a narrow window,
     // so it never crowds the transport.
     let left = ui.min_rect().left() - ui.spacing().item_spacing.x - (18.0 + theme::ICON_BUTTON_PAD);
@@ -1420,6 +1439,14 @@ fn playback_options(app: &mut App, ui: &mut egui::Ui) {
         &gettext(app.locale, "Mini player"),
     ) {
         app.actions.push(Action::ToggleMiniPlayer);
+    }
+    if widgets::menu_item(
+        ui,
+        &app.palette,
+        Some(Icon::Headphones),
+        &gettext(app.locale, "Party / Jam"),
+    ) {
+        app.actions.push(Action::ToggleJamPanel);
     }
     let title = gettext(
         app.locale,

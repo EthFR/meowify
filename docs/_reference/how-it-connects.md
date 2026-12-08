@@ -109,13 +109,33 @@ error, the browser stays closed, and a saved playback approval is kept.
 
 Artist pages read popular tracks over the verified account's local playback
 session when it is ready. The list uses that account's country, or Spotify's
-worldwide (`ZZ`) ranking when its country is absent, and keeps the first ten
+worldwide (`ZZ` or empty-country) ranking when its country is absent, and keeps the first ten
 tracks in Spotify's order. Track details arrive in one metadata batch. If the
 session is unavailable or cannot answer, the Web API remains the fallback,
 including its rate limits. It goes to a shared grant from before 0.14.2
 while one is signed in, and otherwise to the personal app, which Spotify may
 refuse it. A different account's playback
 session never supplies this list.
+
+With Settings → Experiments → New Backend enabled, artist discography
+prefers the same verified librespot session for
+albums, singles/EPs, compilations and appearances. It resolves the current
+release variants in one bounded metadata batch when the requested release
+group contains 1 to 50 entries. An incomplete batch, larger list, or
+subsequent page uses the existing Web API route rather than combining
+incompatible pagination or silently dropping releases. A saved Meowify
+playback authorization reconnects automatically; credentials are not
+imported from another application.
+
+The same opt-in routes Home recommendations through the existing radio resolver:
+up to three valid seeds, eight seconds per station, deduplicated and interleaved,
+excluding seed tracks and explicitly unplayable items, with at most 20 results.
+If no station returns usable songs, the former Web API request is tried.
+Smart Shuffle on remote Connect devices can use the existing radio suggestion
+path while the local playback session is connected, keeping the current queue
+and existing fallback suggestions. The switch is off for older settings and
+does not alter the standard playback, account, or other provider integrations.
+
 An explicitly empty ranking is kept. If a nonempty ranking resolves to no
 tracks, the Web API gets its turn rather than showing a false empty answer.
 If Popular was requested before the session connected and failed, Spotifast

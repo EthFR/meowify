@@ -661,7 +661,7 @@ fn now_playing_settings(
             let label = labels(entry.widget);
             let description = match entry.widget {
                 NowPlayingWidget::Video => gettext(locale, "Open the current item in Spotify."),
-                NowPlayingWidget::Jam => gettext(locale, "Open Spotify’s Jam instructions."),
+                NowPlayingWidget::Jam => gettext(locale, "Open the Party / Jam side panel."),
                 NowPlayingWidget::Mix => gettext(
                     locale,
                     "Open Spotifast’s mix controls for the current playlist.",
@@ -876,6 +876,63 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or(false);
     let mut changed = false;
     let mut any_visible = false;
+    let experiments = gettext(locale, "Experiments");
+    let experiment_rows = [
+        RowText::new(
+            gettext(locale, "New Backend"),
+            gettext(
+                locale,
+                "Session-first catalogue, radio discovery, daily and weekly mixes, and independent provider search. Existing routes remain available.",
+            ),
+        ),
+        RowText::new(
+            gettext(locale, "Smart Shuffle 2.0"),
+            gettext(
+                locale,
+                "Optional ReccoBeats discovery sends the current track ID when New Backend is off. New Backend uses session radio instead.",
+            ),
+        ),
+    ];
+    if show_tab(SettingsTab::Experiments)
+        && section_matches(&needle, &experiments, &experiment_rows)
+    {
+        any_visible = true;
+        section(ui, &palette, &experiments, |ui| {
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &experiments,
+                &experiment_rows[0],
+                |ui| {
+                    let mut enabled = app.settings.new_backend;
+                    if widgets::switch(ui, &palette, &experiment_rows[0].title, &mut enabled)
+                        .changed()
+                    {
+                        app.actions.push(Action::SetNewBackend(enabled));
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &experiments,
+                &experiment_rows[1],
+                |ui| {
+                    ui.add_enabled_ui(!app.settings.new_backend, |ui| {
+                        changed |= widgets::switch(
+                            ui,
+                            &palette,
+                            &experiment_rows[1].title,
+                            &mut app.settings.smart_shuffle_v2,
+                        )
+                        .changed();
+                    });
+                },
+            );
+        });
+    }
     let soloist = gettext(locale, "Spotify Soloist");
     let soloist_rows = super::soloist::rows(app);
     let soloist_keywords = row_matches(
@@ -1296,41 +1353,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ];
     for index in [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12] {
         playback_rows[index].available &= built_in;
-    }
-    let experiments = gettext(locale, "Experiments");
-    let shuffle_v2 = gettext(locale, "Smart Shuffle 2.0");
-    let experiment_rows = [RowText::new(
-        shuffle_v2.clone(),
-        gettext(
-            locale,
-            "Find similar songs with ReccoBeats. Sends the current track ID to ReccoBeats when Smart Shuffle is active.",
-        ),
-    )];
-    if show_tab(SettingsTab::Experiments)
-        && section_matches(&needle, &experiments, &experiment_rows)
-    {
-        any_visible = true;
-        section(ui, &palette, &experiments, |ui| {
-            filtered_row(
-                ui,
-                &palette,
-                &needle,
-                &experiments,
-                &experiment_rows[0],
-                |ui| {
-                    if widgets::switch(
-                        ui,
-                        &palette,
-                        &shuffle_v2,
-                        &mut app.settings.smart_shuffle_v2,
-                    )
-                    .changed()
-                    {
-                        changed = true;
-                    }
-                },
-            );
-        });
     }
     if show_tab(SettingsTab::Playback) && section_matches(&needle, &playback, &playback_rows) {
         any_visible = true;
