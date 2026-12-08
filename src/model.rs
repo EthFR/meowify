@@ -125,6 +125,7 @@ pub enum Page {
     NewReleases,
     Search,
     Browse,
+    LiveEvents,
     MadeForYou,
     LikedSongs,
     Albums,
@@ -157,6 +158,7 @@ impl Page {
             Page::NewReleases => "new-releases".into(),
             Page::Search => "search".into(),
             Page::Browse => "browse".into(),
+            Page::LiveEvents => "live-events".into(),
             Page::MadeForYou => "made-for-you".into(),
             Page::LikedSongs => "liked".into(),
             Page::Albums => "albums".into(),
@@ -185,6 +187,7 @@ impl Page {
             "new-releases" => Page::NewReleases,
             "search" => Page::Search,
             "browse" => Page::Browse,
+            "live-events" => Page::LiveEvents,
             "made-for-you" => Page::MadeForYou,
             "liked" => Page::LikedSongs,
             "albums" => Page::Albums,
@@ -1450,6 +1453,11 @@ pub enum Action {
     BrowseSearch {
         query: String,
         filter: SearchFilter,
+    },
+    SearchLiveEvents {
+        query: String,
+        page: u32,
+        source: crate::live_events::Source,
     },
     /// The search field was emptied or its selection typed over, so the
     /// next query starts a new run of typing.

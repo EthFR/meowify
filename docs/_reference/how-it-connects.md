@@ -325,6 +325,12 @@ song whose audio does not arrive is skipped as before.
 
 ## Collection loading and artwork
 
+Live Events sends the entered artist or event search to the selected
+Ticketmaster Discovery API or SeatGeek API. The request uses the
+`TICKETMASTER_API_KEY` or `SEATGEEK_CLIENT_ID` environment variable and the
+configured network proxy. Opening a ticket link sends the user to the
+provider's website. The providers do not receive Spotify session tokens.
+
 Since 0.9.0, opening a playlist, album, artist, or podcast keeps any
 title, summary, and cover Spotifast already knows while the complete page is
 requested. Controls that need unfinished details stay disabled, and a loading

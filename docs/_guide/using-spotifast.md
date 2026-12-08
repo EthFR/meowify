@@ -204,7 +204,22 @@ The macOS notch and Windows taskbar use their system tooltips for the preview.
 Use **Browse all** beside Search to open Music, Podcasts, Audiobooks, Made for
 you, and other categories. Choose a genre to see songs from the Spotify
 catalogue, or type a genre name to search beyond the built-in list. **Live
-Events** opens Spotify in your browser, and audiobook results open in Spotify.
+Events** lists upcoming music events and lets you search by artist or event
+name. Select Ticketmaster or SeatGeek to search that provider, then open a
+result's ticket link in your browser. Set `TICKETMASTER_API_KEY` for
+Ticketmaster and `SEATGEEK_CLIENT_ID` for SeatGeek in Meowify's environment
+before starting it. Get these credentials from the [Ticketmaster developer
+portal](https://developer.ticketmaster.com/) and [SeatGeek developer
+portal](https://seatgeek.com/account/develop). One configured provider is
+enough to search its events. For example, on Windows you can set a key for
+the current PowerShell window and start the app from that window:
+
+```powershell
+$env:TICKETMASTER_API_KEY = "your-ticketmaster-key"
+./spotifast.exe
+```
+
+Audiobook results open in Spotify.
 
 Choose **Mini player** in the playback bar or its options menu to open an
 always-on-top window with the current cover, playback controls, and progress.

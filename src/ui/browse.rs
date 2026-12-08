@@ -109,7 +109,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             gettext(locale, "Live Events"),
             Icon::AudioLines,
             [119, 117, 197],
-            Action::OpenUrl("https://open.spotify.com/concerts".into()),
+            Action::Open(Page::LiveEvents),
         ),
         (
             gettext(locale, "Fitness"),

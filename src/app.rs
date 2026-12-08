@@ -663,6 +663,7 @@ pub struct App {
     pub recents_generation: u64,
     pub queue_tab: QueueTab,
     pub search: SearchState,
+    pub live_events: crate::live_events::State,
     pub playlist_pages: HashMap<String, PlaylistPage>,
     /// One checkpoint snapshot at a time, including pages evicted while it writes.
     playlist_cache_write_in_flight: bool,
@@ -1513,6 +1514,7 @@ impl App {
                 .and_then(QueueTab::decode)
                 .unwrap_or_default(),
             search: SearchState::default(),
+            live_events: crate::live_events::State::default(),
             playlist_pages: HashMap::new(),
             playlist_cache_write_in_flight: false,
             load_generation: 0,
@@ -3148,6 +3150,11 @@ impl App {
                 continue;
             }
             match event {
+                Event::LiveEvents { serial, result } => {
+                    if serial == self.live_events.serial {
+                        self.live_events.results = Loadable::from_result(result);
+                    }
+                }
                 Event::AudioCacheCleared(result) => {
                     self.clearing_audio_cache = false;
                     self.storage_usage.invalidate();
@@ -3989,7 +3996,7 @@ impl App {
                     self.load_new_release_page(true);
                 }
             }
-            Page::Search | Page::Browse => {}
+            Page::Search | Page::Browse | Page::LiveEvents => {}
             Page::MadeForYou => {
                 if !self.home.made_for_you_loading && self.home.made_for_you.get().is_none() {
                     self.load_made_for_you(true);
@@ -7134,6 +7141,15 @@ impl App {
                 }
             }
             Page::Search | Page::Browse => {}
+            Page::LiveEvents => {
+                if matches!(self.live_events.results, Loadable::NotLoaded) {
+                    self.actions.push(Action::SearchLiveEvents {
+                        query: String::new(),
+                        page: 0,
+                        source: self.live_events.source,
+                    });
+                }
+            }
             Page::MadeForYou => {
                 if self.network_reachable
                     && !self.home.made_for_you_loading
@@ -13810,6 +13826,23 @@ impl App {
             self.supersede_play_search();
         }
         match action {
+            Action::SearchLiveEvents {
+                query,
+                page,
+                source,
+            } => {
+                let query = query.trim().to_owned();
+                self.live_events.serial = self.live_events.serial.wrapping_add(1);
+                self.live_events.query = query.clone();
+                self.live_events.source = source;
+                self.live_events.results = Loadable::Loading;
+                self.backend.send(Command::SearchLiveEvents {
+                    query,
+                    page,
+                    serial: self.live_events.serial,
+                    source,
+                });
+            }
             Action::Open(page) => self.open(page),
             Action::OpenLocalPage(page) => {
                 if self.settings.local_library_mode {
@@ -22477,6 +22510,32 @@ mod tests {
         let preview = app.queue_preview(32.0).expect("a local file is queued");
         assert_eq!(preview.title, "Next song");
         assert!(preview.artwork.is_none());
+    }
+
+    #[test]
+    fn an_older_live_event_search_cannot_replace_new_results() {
+        let mut app = headless_app();
+        app.live_events.serial = 2;
+        app.live_events.results = Loadable::Loading;
+        let result = || {
+            Ok(crate::live_events::EventPage {
+                embedded: crate::live_events::EmbeddedEvents::default(),
+                page: crate::live_events::PageInfo {
+                    number: 0,
+                    total_pages: 0,
+                },
+            })
+        };
+        app.handle_backend_events(vec![Event::LiveEvents {
+            serial: 1,
+            result: result(),
+        }]);
+        assert!(app.live_events.results.is_loading());
+        app.handle_backend_events(vec![Event::LiveEvents {
+            serial: 2,
+            result: result(),
+        }]);
+        assert!(app.live_events.results.get().is_some());
     }
 
     /// Next moves the queue head to the playing row immediately.

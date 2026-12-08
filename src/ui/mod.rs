@@ -11,6 +11,7 @@ pub(crate) mod friends;
 pub mod home;
 mod keys;
 pub mod library;
+mod live_events;
 mod local_library;
 pub mod login;
 mod lyrics;
@@ -408,6 +409,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 Page::Home
                     | Page::Search
                     | Page::Browse
+                    | Page::LiveEvents
                     | Page::MadeForYou
                     | Page::Settings
                     | Page::Queue
@@ -487,6 +489,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                             Page::NewReleases => new_releases::page(app, ui),
                             Page::Search => search::show(app, ui),
                             Page::Browse => browse::show(app, ui),
+                            Page::LiveEvents => live_events::show(app, ui),
                             Page::MadeForYou => home::made_for_you_page(app, ui),
                             Page::SpotifyVideos => spotify_videos(app, ui),
                             Page::PrivateMusic => local_library::show(app, ui),

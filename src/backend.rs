@@ -782,6 +782,12 @@ pub fn autostart() -> fastframe_autostart::Autostart {
 }
 
 pub enum Command {
+    SearchLiveEvents {
+        query: String,
+        page: u32,
+        serial: u64,
+        source: crate::live_events::Source,
+    },
     Soloist {
         enabled: bool,
         key: Option<String>,
@@ -1093,6 +1099,10 @@ pub struct LyricsRequest {
 }
 
 pub enum Event {
+    LiveEvents {
+        serial: u64,
+        result: Result<crate::live_events::EventPage, String>,
+    },
     PrivateLinkImported(Result<Vec<std::path::PathBuf>, String>),
     PrivateMusicListed {
         files: Vec<std::path::PathBuf>,
@@ -2862,6 +2872,21 @@ impl Worker {
                             ))
                         }
                     }
+                }
+                Command::SearchLiveEvents {
+                    query,
+                    page,
+                    serial,
+                    source,
+                } => {
+                    let http = self.http.clone();
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::spawn(async move {
+                        let result = crate::live_events::search(&http, source, &query, page).await;
+                        let _ = events.send(Event::LiveEvents { serial, result });
+                        waker.wake();
+                    });
                 }
                 Command::Api(ApiRequest::Search { query, serial }) => self.search(query, serial),
                 Command::Api(request) => {
