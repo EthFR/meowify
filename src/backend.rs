@@ -292,6 +292,10 @@ pub enum ApiRequest {
         serial: u64,
         artist: String,
     },
+    SmartShuffleDiscovery {
+        serial: u64,
+        seed: String,
+    },
     UploadPlaylistCover {
         id: String,
         request: u64,
@@ -472,6 +476,7 @@ impl ApiRequest {
                 | Self::PlaylistSample { .. }
                 | Self::PlaylistSuggestions
                 | Self::SmartShuffleTracks { .. }
+                | Self::SmartShuffleDiscovery { .. }
                 | Self::Contains { .. }
         )
     }
@@ -572,6 +577,10 @@ pub enum ApiResponse {
     SmartShuffleTracks {
         serial: u64,
         result: ApiResult<Vec<Track>>,
+    },
+    SmartShuffleDiscovery {
+        serial: u64,
+        tracks: Vec<Track>,
     },
     PlaylistCoverUploaded {
         id: String,
@@ -5677,9 +5686,9 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
             .map_or(Operation::CatalogSearch, |id| {
                 Operation::PlaylistItems(api.playlist_access(id))
             }),
-        ApiRequest::SearchCatalogue { .. } | ApiRequest::SmartShuffleTracks { .. } => {
-            Operation::CatalogSearch
-        }
+        ApiRequest::SearchCatalogue { .. }
+        | ApiRequest::SmartShuffleTracks { .. }
+        | ApiRequest::SmartShuffleDiscovery { .. } => Operation::CatalogSearch,
         ApiRequest::PlaylistSuggestions => Operation::UserData,
         ApiRequest::Search { .. } => Operation::PlaylistSearch,
         ApiRequest::PlaySearch { kind, .. } if kind == "playlist" => Operation::PlaylistSearch,
@@ -6377,6 +6386,21 @@ async fn handle(
         ApiRequest::PlaylistSuggestions => ApiResponse::PlaylistSuggestions(
             routed!(top_tracks(TopPeriod::ShortTerm.as_spotify(), 10, 0)).map(|page| page.items),
         ),
+        ApiRequest::SmartShuffleDiscovery { serial, seed } => {
+            let mut tracks = Vec::new();
+            if let Ok(client) = &selected {
+                if let Ok(http) = client.http_client() {
+                    for id in crate::discovery::reccobeats(&http, &seed).await {
+                        if let Ok(track) = client.track(&id).await {
+                            if track.is_playable != Some(false) {
+                                tracks.push(track);
+                            }
+                        }
+                    }
+                }
+            }
+            ApiResponse::SmartShuffleDiscovery { serial, tracks }
+        }
         ApiRequest::SmartShuffleTracks { serial, artist } => ApiResponse::SmartShuffleTracks {
             serial,
             result: routed!(search(&format!("artist:\"{artist}\""), &["track"]))

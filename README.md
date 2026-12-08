@@ -130,7 +130,9 @@ Hover over either track arrow to preview the next song in the queue.
 The **Browse all** button next to Search opens media sections and a searchable genre list.
 Live Events searches Ticketmaster and SeatGeek using the optional `TICKETMASTER_API_KEY` and `SEATGEEK_CLIENT_ID` environment variables.
 Press Shuffle twice for **Smart Shuffle**, or select it from a playlist's
-**Mix** panel. The panel previews volume fades and saves transition settings
+**Mix** panel. Settings → Experiments offers the opt-in **Smart Shuffle 2.0**,
+which sends the current track ID to ReccoBeats for similar-song discovery and
+falls back to regular Smart Shuffle when unavailable. The panel previews volume fades and saves transition settings
 for the built-in player.
 
 ## The Winamp mini player

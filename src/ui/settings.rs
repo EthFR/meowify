@@ -474,6 +474,7 @@ pub(super) enum SettingsTab {
     Timers,
     NowPlaying,
     Extensions,
+    Experiments,
     Playback,
     Appearance,
     System,
@@ -493,6 +494,7 @@ pub(super) fn sidebar(app: &App, ui: &mut egui::Ui) -> SettingsTab {
             (SettingsTab::Timers, "Timers"),
             (SettingsTab::NowPlaying, "Now Playing"),
             (SettingsTab::Extensions, "Extensions"),
+            (SettingsTab::Experiments, "Experiments"),
             (SettingsTab::Playback, "Playback"),
             (SettingsTab::Appearance, "Appearance"),
             (SettingsTab::System, "System settings"),
@@ -1294,6 +1296,41 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ];
     for index in [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12] {
         playback_rows[index].available &= built_in;
+    }
+    let experiments = gettext(locale, "Experiments");
+    let shuffle_v2 = gettext(locale, "Smart Shuffle 2.0");
+    let experiment_rows = [RowText::new(
+        shuffle_v2.clone(),
+        gettext(
+            locale,
+            "Find similar songs with ReccoBeats. Sends the current track ID to ReccoBeats when Smart Shuffle is active.",
+        ),
+    )];
+    if show_tab(SettingsTab::Experiments)
+        && section_matches(&needle, &experiments, &experiment_rows)
+    {
+        any_visible = true;
+        section(ui, &palette, &experiments, |ui| {
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &experiments,
+                &experiment_rows[0],
+                |ui| {
+                    if widgets::switch(
+                        ui,
+                        &palette,
+                        &shuffle_v2,
+                        &mut app.settings.smart_shuffle_v2,
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+        });
     }
     if show_tab(SettingsTab::Playback) && section_matches(&needle, &playback, &playback_rows) {
         any_visible = true;

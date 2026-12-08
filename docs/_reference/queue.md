@@ -196,3 +196,9 @@ counts once, and the notification reports only the rows actually added.
     rewrites the queue by clearing it and re-adding the rest, so it is
     offered only while this computer is the active player. *Next up* rows
     have no such entry; they play from the current context.
+
+The optional **Smart Shuffle 2.0** experiment in Settings sends the current
+Spotify track ID to ReccoBeats to discover similar songs. It resolves returned
+IDs through Spotify before applying the usual queue and exclusion rules. If
+ReccoBeats or Spotify cannot provide suggestions, the usual Smart Shuffle
+fallback remains available. The experiment is off by default.

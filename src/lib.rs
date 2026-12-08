@@ -1,5 +1,7 @@
 //! Spotifast's internals, exposed so diagnostics and tests can reach them.
 
+mod discovery;
+
 pub mod account_cache;
 mod ai_playlist;
 pub mod api;
